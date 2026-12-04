@@ -32,18 +32,26 @@ interface ParsedElement {
 /** The elements of `html` that `selector` matches, per a real HTML tokenizer. */
 function selectAll(html: string, selector: string): ParsedElement[] {
 	const found: ParsedElement[] = [];
+	// Text is attributed to the innermost match; enough for the elements the client queries.
+	const open: ParsedElement[] = [];
 	new HTMLRewriter()
 		.on(selector, {
 			element(el) {
 				const attributes = new Map(el.attributes);
-				found.push({
+				const parsed: ParsedElement = {
 					getAttribute: (name) => attributes.get(name) ?? null,
 					hasAttribute: (name) => attributes.has(name),
 					textContent: "",
+				};
+				found.push(parsed);
+				open.push(parsed);
+				el.onEndTag(() => {
+					open.pop();
 				});
 			},
 			text(chunk) {
-				found[found.length - 1]!.textContent += chunk.text;
+				const current = open.at(-1);
+				if (current) current.textContent += chunk.text;
 			},
 		})
 		.transform(html);

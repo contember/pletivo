@@ -1530,7 +1530,10 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       // Serve as a full reload so the page re-renders and re-imports scss
       // before the client fetches /__styles.css.
       if (isScss) clearScss();
-      const hmrType = isCss ? "css" : isScss ? "reload" : "html";
+      // A morph applies only what the page HTML carries: new code of a client script,
+      // island or framework component would not run, so those reload.
+      const isClientCode = /\.(js|jsx|ts|tsx|mjs|cjs|mts|cts|svelte|vue)$/i.test(filename);
+      const hmrType = isCss ? "css" : isScss || isClientCode ? "reload" : "html";
       const clients = sockets.size + sseClients.size + pollWaiters.size;
       console.log(`  ${config.srcDir}/${filename} changed → ${hmrType} update (${clients} clients)`);
 

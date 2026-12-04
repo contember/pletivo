@@ -436,6 +436,8 @@ const HMR_TEMPLATE = `
 
   // Whether the fresh page has an executable script the live page lacks. One-way, so a
   // script some other code added to the live page at runtime does not force a reload.
+  // A script that removes itself after running is never in the live page, so a page
+  // with one reloads on every update, as every page did before morphing.
   function hasNewScript(fresh) {
     const live = new Set();
     for (const script of document.querySelectorAll("script")) live.add(scriptKey(script));
@@ -450,9 +452,17 @@ const HMR_TEMPLATE = `
     return src ? "src:" + src : "text:" + (script.textContent || "");
   }
 
+  // The HTML spec's JavaScript MIME type essences; any other type is a data block.
+  const JS_TYPES = new Set([
+    "", "module", "application/ecmascript", "application/javascript", "application/x-ecmascript",
+    "application/x-javascript", "text/ecmascript", "text/javascript", "text/javascript1.0",
+    "text/javascript1.1", "text/javascript1.2", "text/javascript1.3", "text/javascript1.4",
+    "text/javascript1.5", "text/jscript", "text/livescript", "text/x-ecmascript", "text/x-javascript",
+  ]);
+
   function isExecutableScript(script) {
-    const type = (script.getAttribute("type") || "").trim().toLowerCase();
-    return type === "" || type === "module" || type === "text/javascript" || type === "application/javascript";
+    const type = (script.getAttribute("type") || "").split(";")[0].trim().toLowerCase();
+    return JS_TYPES.has(type);
   }
 
   function areElementsEqual(a, b) {

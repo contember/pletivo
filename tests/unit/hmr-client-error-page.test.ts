@@ -55,9 +55,15 @@ describe("HMR client html update", () => {
 		expect(await update(normalPage, bundled)).toEqual({ reloads: 1, morphs: 0 });
 	});
 
-	test("a script only the live page has, or a data script, does not force a reload", async () => {
+	test("a script only the live page has does not force a reload", async () => {
 		const live = normalPage.replace("<h1>", `<script src="https://analytics.example/a.js"></script><h1>`);
-		const fresh = normalPage.replace("<h1>", `<script type="application/ld+json">{"edited":true}</script><h1>`);
-		expect(await update(live, fresh)).toEqual({ reloads: 0, morphs: 2 });
+		expect(await update(live, normalPage)).toEqual({ reloads: 0, morphs: 2 });
+	});
+
+	test("a new data script does not force a reload, a legacy JavaScript type does", async () => {
+		const data = normalPage.replace("<h1>", `<script type="application/ld+json">{"edited":true}</script><h1>`);
+		const legacy = normalPage.replace("<h1>", `<script type="text/ecmascript">console.log(1)</script><h1>`);
+		expect(await update(normalPage, data)).toEqual({ reloads: 0, morphs: 2 });
+		expect(await update(normalPage, legacy)).toEqual({ reloads: 1, morphs: 0 });
 	});
 });
