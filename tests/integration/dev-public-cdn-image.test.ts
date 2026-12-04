@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { startDevServer, type DevServer } from "../support/dev-server";
 
@@ -23,7 +22,9 @@ beforeAll(async () => {
       return new Response(png, { headers: { "Content-Type": "image/png" } });
     },
   });
-  tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pletivo-dev-public-cdn-image-")));
+  // Inside the repo, so the project has node_modules above it as a real one does. Outside any
+  // node_modules tree Bun auto-installs `sharp` on require, and the build it fetches hangs.
+  tmp = fs.realpathSync(fs.mkdtempSync(path.join(import.meta.dir, "tmp-dev-public-cdn-image-")));
   root = path.join(tmp, "project");
   const publicDir = path.join(root, "public");
   fs.mkdirSync(path.join(root, "src/pages"), { recursive: true });
