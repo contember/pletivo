@@ -599,6 +599,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
             .join("\n\n"),
         )}</pre>`
       : "";
+    // The HMR client reloads on an element with data-pletivo-error in <body>; tests/unit/hmr-client-error-page.test.ts copies this markup.
     return `<html><body>${context}<pre data-pletivo-error style="color:red;white-space:pre-wrap;font-family:monospace;padding:2rem">${escapeHtmlSimple(msg)}</pre>${hmrClientScript()}</body></html>`;
   }
 
@@ -1529,7 +1530,11 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       // Serve as a full reload so the page re-renders and re-imports scss
       // before the client fetches /__styles.css.
       if (isScss) clearScss();
-      const hmrType = isCss ? "css" : isScss ? "reload" : "html";
+      // A morph applies only what the page HTML carries: new code of a client script,
+      // island or framework component would not run, so those reload. Known gap: data a
+      // client module imports (.json, .yaml) stays an html update and is not applied.
+      const isClientCode = /\.(js|jsx|ts|tsx|mjs|cjs|mts|cts|svelte|vue)$/i.test(filename);
+      const hmrType = isCss ? "css" : isScss || isClientCode ? "reload" : "html";
       const clients = sockets.size + sseClients.size + pollWaiters.size;
       console.log(`  ${config.srcDir}/${filename} changed → ${hmrType} update (${clients} clients)`);
 
