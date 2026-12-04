@@ -36,22 +36,14 @@ import {
 import { resolveConfigWatchFiles, watchConfigFiles, type ConfigWatcher } from "./dev-config-watch";
 import { createSnapshotStore } from "./dev-snapshots";
 import { createIdleRecycler, isHmrTransportPath, resolveIdleRecycleMs, type IdleRecycler } from "./dev-idle-recycle";
-import { createDevFileServer } from "./dev-file-access";
+import { createDevFileServer, resolvePublicFile } from "./dev-file-access";
+import { createCdnImageServer } from "./dev-cdn-image";
+import { parseRemoteImagePolicy } from "./dev-remote-image";
 import { describeConfigChange, isSupervisedChild, RESTART_EXIT_CODE } from "./dev-supervisor";
 import { resolveI18nConfig } from "@pletivo/core/i18n/config";
 import { computeCurrentLocale, parsePreferredLocales } from "@pletivo/core/i18n/helpers";
 import { setI18nRuntimeState } from "@pletivo/core/i18n/virtual-module";
-import {
-  setImageMode,
-  parseCdnCgiImageUrl,
-  resolveCfTargetFormat,
-  transformCfImage,
-  imageContentType,
-  formatFromPath,
-  formatFromContentType,
-  sharpAvailable,
-  setSharpResolveBase,
-} from "./image";
+import { setImageMode, setSharpResolveBase } from "./image";
 import { setUrlAssetMode } from "./url-asset";
 import { setBase, withBase, stripBase } from "@pletivo/runtime/base";
 import {
@@ -358,6 +350,11 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
   // (e.g. @nuasite Image keeps emitting /cdn-cgi/image URLs because pletivo
   // serves the transform endpoint, instead of falling back to a raw <img>).
   (globalThis as Record<string, unknown>).__PLETIVO__ = true;
+  const serveCdnImage = createCdnImageServer({
+    publicDir,
+    // pletivo's own config lists no remote image hosts, so without an Astro config only local sources are served.
+    remotePolicy: parseRemoteImagePolicy(astroHost?.config.image),
+  });
 
   function escapeHtmlSimple(s: string) {
     return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -907,7 +904,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
     // markup renders locally. Matched on the raw pathname — `/cdn-cgi/`
     // lives at the origin root, independent of the configured `base`.
     if (url.pathname.startsWith("/cdn-cgi/image/")) {
-      return serveCdnCgiImage(req, url);
+      return serveCdnImage(req, url);
     }
 
     // Requests not under the configured base are 404'd outright.
@@ -1044,115 +1041,6 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
   });
   // `--port 0` binds a free port; the printed URL, request origins and astro:server:start need that one.
   config.port = server.port ?? config.port;
-
-  // In-memory cache of resized images, keyed by `<pathname>|<targetFormat>`.
-  // Avoids re-encoding the same transform on every page load (e.g. a logo
-  // repeated across pages). Local sources are invalidated by mtime; remote
-  // sources are cached for the server's lifetime. Bounded to stay modest.
-  const cdnImageCache = new Map<
-    string,
-    { data: Uint8Array<ArrayBuffer>; contentType: string; mtimeMs: number }
-  >();
-  const CDN_IMAGE_CACHE_MAX = 256;
-  let warnedNoCdnSharp = false;
-
-  async function serveCdnCgiImage(req: Request, url: URL): Promise<Response> {
-    const parsed = parseCdnCgiImageUrl(url.pathname);
-    if (!parsed) return new Response("Bad image request", { status: 400 });
-    const { options, source } = parsed;
-
-    const isRemote = /^https?:\/\//.test(source);
-    let sourceFormat: string;
-    let mtimeMs = 0;
-    let localPath: string | null = null;
-
-    if (isRemote) {
-      sourceFormat = formatFromPath(source);
-    } else {
-      // Same-zone path → served from public/. Guard against traversal
-      // outside the public root.
-      const rel = source.replace(/^\/+/, "");
-      const resolved = path.resolve(publicDir, rel);
-      const resolvedPublic = path.resolve(publicDir);
-      if (
-        resolved !== resolvedPublic &&
-        !resolved.startsWith(resolvedPublic + path.sep)
-      ) {
-        return new Response("Forbidden", { status: 403 });
-      }
-      let stat: ReturnType<typeof fs.statSync> | null = null;
-      try {
-        stat = fs.statSync(resolved);
-      } catch {
-        stat = null;
-      }
-      if (!stat || !stat.isFile()) {
-        return new Response("Image source not found", { status: 404 });
-      }
-      localPath = resolved;
-      mtimeMs = stat.mtimeMs;
-      sourceFormat = formatFromPath(source);
-    }
-
-    const accept = req.headers.get("accept") ?? undefined;
-    const targetFormat = resolveCfTargetFormat(options.format, sourceFormat, accept);
-
-    const cacheKey = `${url.pathname}|${targetFormat}`;
-    const cached = cdnImageCache.get(cacheKey);
-    if (cached && cached.mtimeMs === mtimeMs) {
-      return new Response(cached.data, {
-        headers: { "Content-Type": cached.contentType, "Cache-Control": "no-cache" },
-      });
-    }
-
-    // Load the source bytes (only on cache miss).
-    let bytes: Uint8Array<ArrayBuffer>;
-    let remoteFormat = sourceFormat;
-    if (isRemote) {
-      const upstream = await fetch(source).catch(() => null);
-      if (!upstream || !upstream.ok) {
-        return new Response("Image source not found", { status: 404 });
-      }
-      bytes = new Uint8Array(await upstream.arrayBuffer());
-      remoteFormat =
-        formatFromContentType(upstream.headers.get("content-type")) ?? sourceFormat;
-    } else {
-      bytes = new Uint8Array(await Bun.file(localPath!).arrayBuffer());
-    }
-
-    let data = bytes;
-    let contentType = imageContentType(remoteFormat);
-    try {
-      const out = await transformCfImage(bytes, remoteFormat, options, accept);
-      if (out) {
-        data = out.data;
-        contentType = out.contentType;
-      } else if (remoteFormat !== "svg" && !sharpAvailable() && !warnedNoCdnSharp) {
-        // out === null → sharp unavailable or SVG. For a non-SVG source
-        // it means sharp is missing; warn once so the original bytes
-        // being served as-is (no resize) isn't a silent mystery.
-        warnedNoCdnSharp = true;
-        console.warn(
-          "  /cdn-cgi/image requested but sharp isn't installed — serving originals without resizing.",
-        );
-        console.warn("  Install sharp for dev image resizing: bun add sharp");
-      }
-      // out === null → sharp unavailable or SVG: serve the original bytes.
-    } catch (e) {
-      // A bad transform shouldn't 500 the page — fall back to the original.
-      console.error(`cdn-cgi image transform failed for ${source}:`, e);
-    }
-
-    cdnImageCache.set(cacheKey, { data, contentType, mtimeMs });
-    if (cdnImageCache.size > CDN_IMAGE_CACHE_MAX) {
-      const oldest = cdnImageCache.keys().next().value;
-      if (oldest !== undefined) cdnImageCache.delete(oldest);
-    }
-
-    return new Response(data, {
-      headers: { "Content-Type": contentType, "Cache-Control": "no-cache" },
-    });
-  }
 
   // Astro island bundles, rebuilt on request once a component was hydrated or a file changed.
   const devIslandsDir = path.join(projectRoot, "node_modules", ".pletivo", "dev-islands");
@@ -1332,11 +1220,10 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       }
 
       // Try static files from public/
-      const publicPath = path.join(publicDir, pathname);
-      const publicFile = Bun.file(publicPath);
-      if (await publicFile.exists()) {
+      const publicPath = await resolvePublicFile(publicDir, pathname);
+      if (publicPath !== null) {
         const ext = path.extname(pathname);
-        return new Response(publicFile, {
+        return new Response(Bun.file(publicPath), {
           headers: { "Content-Type": MIME_TYPES[ext] || "application/octet-stream" },
         });
       }

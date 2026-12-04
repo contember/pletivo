@@ -110,11 +110,11 @@ describe("dev server - cdn-cgi image resizing", () => {
     expect(res.status).toBe(404);
   });
 
-  test("403s a path-traversal source", async () => {
+  test("404s a path-traversal source, like a missing one", async () => {
     const res = await fetch(
       BASE + "/cdn-cgi/image/width=100/..%2f..%2f..%2fetc%2fpasswd",
     );
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(404);
   });
 
   test("400s a request missing the source segment", async () => {

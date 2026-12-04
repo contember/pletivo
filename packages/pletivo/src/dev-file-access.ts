@@ -12,6 +12,9 @@ import path from "node:path";
  * that points at another project file serves that file, which its own path serves anyway.
  * Everything else answers the same 404 as a missing file, so the route does not tell which
  * paths exist.
+ *
+ * Files under `public/` (static requests and local `/cdn-cgi/image/` sources) are confined
+ * the same way to the real `public/` directory, by `resolvePublicFile`.
  */
 
 const NOT_FOUND_TEXT = { image: "Image not found", asset: "Asset not found" } as const;
@@ -66,4 +69,20 @@ export function createDevFileServer(projectRoot: string) {
     const type = Bun.file(path.resolve(root.root, requested)).type;
     return new Response(Bun.file(file, { type }));
   };
+}
+
+/**
+ * The real path of the file `requestPath` (a URL pathname) names under `publicDir`, or null.
+ * A symlink inside `publicDir` is followed only while its target stays inside the real
+ * `publicDir`; one that points elsewhere answers like a missing file.
+ */
+export async function resolvePublicFile(publicDir: string, requestPath: string): Promise<string | null> {
+  const realPublic = await fs.promises.realpath(publicDir).catch(() => null);
+  if (realPublic === null) return null;
+  const real = await fs.promises
+    .realpath(path.resolve(publicDir, `.${path.sep}${requestPath.replace(/^[/\\]+/, "")}`))
+    .catch(() => null);
+  if (real === null || segmentsBelow(realPublic, real) === null) return null;
+  const stat = await fs.promises.stat(real).catch(() => null);
+  return stat?.isFile() ? real : null;
 }
