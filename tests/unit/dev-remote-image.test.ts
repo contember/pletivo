@@ -53,7 +53,7 @@ describe("parseRemoteImagePolicy", () => {
     }
     const inherited = Object.create({ hostname: "img.example.test" });
     const hidden = Object.defineProperty({}, "hostname", { value: "img.example.test", enumerable: false });
-    const proxied = new Proxy({}, { has: () => true, get: (_target, key) => (key === "hostname" ? "img.example.test" : undefined) });
+    const proxied = new Proxy({}, { get: (_target, key) => (key === "hostname" ? "img.example.test" : undefined) });
     for (const pattern of [new Pattern(), inherited, hidden, proxied]) {
       const policy = parseRemoteImagePolicy({ remotePatterns: [pattern] });
       expect(isRemoteImageAllowed(new URL("https://img.example.test/a.png"), policy)).toBe(true);

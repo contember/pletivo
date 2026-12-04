@@ -40,12 +40,14 @@ function isSchemaObject(value: unknown): value is object {
 /** A pattern whose every field is absent or a string, as Astro's schema requires; else null. */
 function parseRemotePattern(pattern: unknown): RemotePattern | null {
   if (!isSchemaObject(pattern)) return null;
-  // Property reads, as zod does them: getters, inherited and non-enumerable fields count.
+  // Unconditional property reads, as zod does them: getters, inherited and non-enumerable
+  // fields and Proxy `get` traps all count.
+  const fields: { protocol?: unknown; hostname?: unknown; port?: unknown; pathname?: unknown } = pattern;
   const values = {
-    protocol: "protocol" in pattern ? pattern.protocol : undefined,
-    hostname: "hostname" in pattern ? pattern.hostname : undefined,
-    port: "port" in pattern ? pattern.port : undefined,
-    pathname: "pathname" in pattern ? pattern.pathname : undefined,
+    protocol: fields.protocol,
+    hostname: fields.hostname,
+    port: fields.port,
+    pathname: fields.pathname,
   };
   if (Object.values(values).some((value) => value !== undefined && typeof value !== "string")) return null;
   return {
