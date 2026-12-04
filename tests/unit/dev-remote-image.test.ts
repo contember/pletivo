@@ -38,7 +38,7 @@ describe("parseRemoteImagePolicy", () => {
 
   test("a pattern with a field of another type is dropped whole, not read as a wildcard", () => {
     const policy = parseRemoteImagePolicy({
-      remotePatterns: [{ hostname: ["img.example.test"] }, { hostname: "img.example.test", port: 8443 }],
+      remotePatterns: [{ hostname: ["img.example.test"] }, { hostname: "img.example.test", port: 8443 }, [], ["img.example.test"]],
     });
     expect(policy.remotePatterns).toEqual([]);
     expect(isRemoteImageAllowed(new URL("https://unlisted.test/a.png"), policy)).toBe(false);

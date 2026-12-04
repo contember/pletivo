@@ -34,7 +34,7 @@ const PATTERN_FIELDS = ["protocol", "hostname", "port", "pathname"] as const;
 
 /** A pattern whose every field is absent or a string, as Astro's schema requires; else null. */
 function parseRemotePattern(pattern: unknown): RemotePattern | null {
-  if (typeof pattern !== "object" || pattern === null) return null;
+  if (typeof pattern !== "object" || pattern === null || Array.isArray(pattern)) return null;
   const record: Record<string, unknown> = { ...pattern };
   if (PATTERN_FIELDS.some((field) => record[field] !== undefined && typeof record[field] !== "string")) return null;
   return {
