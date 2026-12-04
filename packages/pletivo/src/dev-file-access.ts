@@ -7,9 +7,11 @@ import path from "node:path";
  * the dev server can read is one URL away from anyone who can reach the server.
  *
  * A file is served only when its real path (symlinks and `..` resolved) lies inside the real
- * project root, and no segment of the real path, nor of the path as requested, is `.git` or
- * starts with `.env`. Everything else answers the same 404 as a missing file, so the route does
- * not tell which paths exist.
+ * project root, and no segment of that real path is `.git` or starts with `.env`. Both rules
+ * apply to the file that is read, not to the spelling of the request: a symlink named `.env`
+ * that points at another project file serves that file, which its own path serves anyway.
+ * Everything else answers the same 404 as a missing file, so the route does not tell which
+ * paths exist.
  */
 
 const NOT_FOUND_TEXT = { image: "Image not found", asset: "Asset not found" } as const;
@@ -42,13 +44,9 @@ function devFileRoot(projectRoot: string): DevFileRoot {
 
 /** The real path of `requested` if the dev server may serve it, otherwise null. */
 async function resolveDevFile({ root, realRoot }: DevFileRoot, requested: string): Promise<string | null> {
-  const lexical = path.resolve(root, requested);
-  // A `.env` or `.git` that is itself a symlink is refused by the name it was asked for.
-  const asked = segmentsBelow(root, lexical) ?? segmentsBelow(realRoot, lexical) ?? [];
-  if (asked.some(isRefusedSegment)) return null;
   let real: string;
   try {
-    real = await fs.promises.realpath(lexical);
+    real = await fs.promises.realpath(path.resolve(root, requested));
   } catch {
     return null;
   }

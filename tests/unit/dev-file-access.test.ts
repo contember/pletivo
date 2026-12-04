@@ -93,9 +93,21 @@ describe("dev /@image/ and /@asset/ file access", () => {
     expect((await get("image", path.join(root, "src/assets/env.png"))).status).toBe(404);
   });
 
-  test("refuses a .env or .git that is itself a symlink, by the name it was asked for", async () => {
-    expect((await get("asset", path.join(root, "packages/web/.env"))).status).toBe(404);
-    expect((await get("asset", path.join(root, "packages/web/.git/credentials"))).status).toBe(404);
+  test("refuses .git and .env however the path to them is spelled", async () => {
+    const aliasRoot = path.join(tmp, "alias-root");
+    fs.symlinkSync(root, aliasRoot);
+    expect((await get("asset", path.join(aliasRoot, ".env"))).status).toBe(404);
+    expect((await get("asset", path.join(aliasRoot, ".git/config"))).status).toBe(404);
+    if (fs.existsSync("/proc/self/root")) {
+      expect((await get("asset", `/proc/self/root${root}/.env`)).status).toBe(404);
+    }
+  });
+
+  // The rules apply to the file that is read. An alias grants nothing its target's own path does not.
+  test("a symlink named .env, or a .git symlink, serves the project file it points at", async () => {
+    expect(await get("asset", path.join(root, "config/credentials"))).toEqual({ status: 200, body: "credentials" });
+    expect(await get("asset", path.join(root, "packages/web/.env"))).toEqual({ status: 200, body: "credentials" });
+    expect(await get("asset", path.join(root, "packages/web/.git/credentials"))).toEqual({ status: 200, body: "credentials" });
   });
 
   test("a symlink is served with the content type of the name the page asked for", async () => {
