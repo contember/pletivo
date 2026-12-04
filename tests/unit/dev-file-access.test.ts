@@ -29,6 +29,13 @@ beforeAll(() => {
   fs.symlinkSync(outside, path.join(root, "src/linked-dir"));
   fs.symlinkSync(path.join(root, ".env"), path.join(root, "src/assets/env.png"));
   fs.symlinkSync(path.join(root, "src/assets/hero.png"), path.join(root, "src/assets/alias.png"));
+  fs.mkdirSync(path.join(root, "config"));
+  fs.writeFileSync(path.join(root, "config/credentials"), "credentials");
+  fs.mkdirSync(path.join(root, "packages/web"), { recursive: true });
+  fs.symlinkSync(path.join(root, "config/credentials"), path.join(root, "packages/web/.env"));
+  fs.symlinkSync(path.join(root, "config"), path.join(root, "packages/web/.git"));
+  fs.writeFileSync(path.join(root, "src/assets/script.txt"), "script");
+  fs.symlinkSync(path.join(root, "src/assets/script.txt"), path.join(root, "src/assets/script.js"));
   serve = createDevFileServer(root);
 });
 
@@ -62,7 +69,7 @@ describe("dev /@image/ and /@asset/ file access", () => {
   });
 
   test("refuses .. traversal out of the root", async () => {
-    expect((await get("asset", path.join(root, "src/assets/../../../outside/secret.txt"))).status).toBe(404);
+    expect((await get("asset", `${root}/src/assets/../../../outside/secret.txt`)).status).toBe(404);
     expect((await get("asset", `${root}/../outside/secret.txt`)).status).toBe(404);
     expect((await get("asset", "../outside/secret.txt")).status).toBe(404);
     expect((await get("asset", "../../../../../../../../etc/hostname")).status).toBe(404);
@@ -84,6 +91,18 @@ describe("dev /@image/ and /@asset/ file access", () => {
     expect((await get("asset", path.join(root, ".env"))).status).toBe(404);
     expect((await get("asset", path.join(root, ".env.local"))).status).toBe(404);
     expect((await get("image", path.join(root, "src/assets/env.png"))).status).toBe(404);
+  });
+
+  test("refuses a .env or .git that is itself a symlink, by the name it was asked for", async () => {
+    expect((await get("asset", path.join(root, "packages/web/.env"))).status).toBe(404);
+    expect((await get("asset", path.join(root, "packages/web/.git/credentials"))).status).toBe(404);
+  });
+
+  test("a symlink is served with the content type of the name the page asked for", async () => {
+    const response = await serve("asset", path.join(root, "src/assets/script.js"));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toStartWith("text/javascript");
+    expect(await response.text()).toBe("script");
   });
 
   test("refuses the root itself, a directory, a missing file and an empty parameter", async () => {
