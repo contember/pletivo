@@ -339,6 +339,13 @@ const HMR_TEMPLATE = `
       return;
     }
 
+    // morphdom inserts scripts from DOMParser output without running them,
+    // so a new or edited script needs a reload to run.
+    if (hasNewScript(fresh)) {
+      location.reload();
+      return;
+    }
+
     // Pause observer during morph so morph's own add/remove operations
     // don't register as runtime injections. Drain any pending records
     // after morph via takeRecords() before re-enabling.
@@ -425,6 +432,27 @@ const HMR_TEMPLATE = `
     }
     if (node.hasAttribute && node.hasAttribute("data-pletivo-preserve")) return true;
     return false;
+  }
+
+  // Whether the fresh page has an executable script the live page lacks. One-way, so a
+  // script some other code added to the live page at runtime does not force a reload.
+  function hasNewScript(fresh) {
+    const live = new Set();
+    for (const script of document.querySelectorAll("script")) live.add(scriptKey(script));
+    for (const script of fresh.querySelectorAll("script")) {
+      if (isExecutableScript(script) && !live.has(scriptKey(script))) return true;
+    }
+    return false;
+  }
+
+  function scriptKey(script) {
+    const src = script.getAttribute("src");
+    return src ? "src:" + src : "text:" + (script.textContent || "");
+  }
+
+  function isExecutableScript(script) {
+    const type = (script.getAttribute("type") || "").trim().toLowerCase();
+    return type === "" || type === "module" || type === "text/javascript" || type === "application/javascript";
   }
 
   function areElementsEqual(a, b) {

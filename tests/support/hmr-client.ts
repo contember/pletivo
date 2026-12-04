@@ -4,8 +4,9 @@ import { hmrClientScript } from "@pletivo/runtime/hmr-client";
  * The HMR client is browser JS shipped as a string, so tests exercise it by evaluating it
  * against hand-rolled stubs — enough DOM and network surface for the transport ladder and the
  * morph pass to run, and nothing more. No DOM library: the script touches a small, stable set
- * of globals. `DOMParser` is backed by Bun's `HTMLRewriter`, a real HTML tokenizer, so a
- * selector matches elements of the parsed markup and never text inside a `<script>`.
+ * of globals. The live document's queries and `DOMParser` are backed by Bun's `HTMLRewriter`,
+ * a real HTML tokenizer, so a selector matches elements of the markup and never text inside a
+ * `<script>`.
  */
 
 export interface HmrClientHarness {
@@ -22,20 +23,43 @@ export type HmrReply = { ok: boolean; status: number; body: string } | null;
 
 export const PAGE_URL = "https://preview.example/";
 
-/** Whether `html` has an element `selector` matches, per a real HTML tokenizer. */
-function hasElement(html: string, selector: string): boolean {
-	let found = false;
+interface ParsedElement {
+	getAttribute(name: string): string | null;
+	hasAttribute(name: string): boolean;
+	textContent: string;
+}
+
+/** The elements of `html` that `selector` matches, per a real HTML tokenizer. */
+function selectAll(html: string, selector: string): ParsedElement[] {
+	const found: ParsedElement[] = [];
 	new HTMLRewriter()
 		.on(selector, {
-			element() {
-				found = true;
+			element(el) {
+				const attributes = new Map(el.attributes);
+				found.push({
+					getAttribute: (name) => attributes.get(name) ?? null,
+					hasAttribute: (name) => attributes.has(name),
+					textContent: "",
+				});
+			},
+			text(chunk) {
+				found[found.length - 1]!.textContent += chunk.text;
 			},
 		})
 		.transform(html);
 	return found;
 }
 
-export function evaluateHmrClient(respond: (url: string) => HmrReply): HmrClientHarness {
+/** A parsed page whose every node answers queries over the whole page, not its own subtree. */
+function parsePage(html: string) {
+	return {
+		querySelector: (selector: string) => selectAll(html, selector)[0] ?? null,
+		querySelectorAll: (selector: string) => selectAll(html, selector),
+	};
+}
+
+/** `page` is the HTML of the page the client runs in, as the live document answers queries. */
+export function evaluateHmrClient(respond: (url: string) => HmrReply, page = ""): HmrClientHarness {
 	const morphdomImport = /import\("[^"]*\/__pletivo\/morphdom\.js"\)/;
 	const script = hmrClientScript()
 		.replace(/^\s*<script type="module">/, "")
@@ -75,11 +99,10 @@ export function evaluateHmrClient(respond: (url: string) => HmrReply): HmrClient
 				navigating = true;
 			},
 		},
-		document: { ...element, hidden: false, body: element, head: element },
+		document: { ...element, ...parsePage(page), hidden: false, body: element, head: element },
 		DOMParser: class {
 			parseFromString(html: string) {
-				// Every querySelector searches the whole parsed page, not only its own subtree.
-				const parsed = { ...element, querySelector: (selector: string) => (hasElement(html, selector) ? element : null) };
+				const parsed = { ...element, ...parsePage(html) };
 				return { ...parsed, documentElement: parsed, head: parsed, body: parsed };
 			}
 		},
