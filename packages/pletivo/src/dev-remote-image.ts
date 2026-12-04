@@ -30,28 +30,39 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === "string" && value !== "" ? value : undefined;
 }
 
+const PATTERN_FIELDS = ["protocol", "hostname", "port", "pathname"] as const;
+
+/** A pattern whose every field is absent or a string, as Astro's schema requires; else null. */
+function parseRemotePattern(pattern: unknown): RemotePattern | null {
+  if (typeof pattern !== "object" || pattern === null) return null;
+  const record: Record<string, unknown> = { ...pattern };
+  if (PATTERN_FIELDS.some((field) => record[field] !== undefined && typeof record[field] !== "string")) return null;
+  return {
+    protocol: optionalString(record.protocol),
+    hostname: optionalString(record.hostname),
+    port: optionalString(record.port),
+    pathname: optionalString(record.pathname),
+  };
+}
+
 /**
  * Astro's `image` config as loaded from the user's file, which nothing has validated.
- * An entry of another shape is dropped, which can only narrow what is allowed.
+ * A malformed entry is dropped whole, never read as a wildcard, so it can only narrow
+ * what is allowed.
  */
 export function parseRemoteImagePolicy(image: unknown): RemoteImagePolicy {
   if (typeof image !== "object" || image === null) return { domains: [], remotePatterns: [] };
   const domains = "domains" in image && Array.isArray(image.domains) ? image.domains : [];
   const patterns = "remotePatterns" in image && Array.isArray(image.remotePatterns) ? image.remotePatterns : [];
+  const remotePatterns: RemotePattern[] = [];
+  for (const pattern of patterns) {
+    const parsed = parseRemotePattern(pattern);
+    if (parsed === null) console.warn(`  image.remotePatterns entry ignored, its fields must be strings: ${JSON.stringify(pattern)}`);
+    else remotePatterns.push(parsed);
+  }
   return {
     domains: domains.filter((domain): domain is string => typeof domain === "string" && domain !== ""),
-    remotePatterns: patterns.flatMap((pattern: unknown): RemotePattern[] => {
-      if (typeof pattern !== "object" || pattern === null) return [];
-      const record: Record<string, unknown> = { ...pattern };
-      return [
-        {
-          protocol: optionalString(record.protocol),
-          hostname: optionalString(record.hostname),
-          port: optionalString(record.port),
-          pathname: optionalString(record.pathname),
-        },
-      ];
-    }),
+    remotePatterns,
   };
 }
 
@@ -123,9 +134,12 @@ for (const [network, prefix] of [
   ["240.0.0.0", 4], // reserved, broadcast
 ] as const) {
   NON_PUBLIC.addSubnet(network, prefix, "ipv4");
+  // The same range behind the well-known NAT64 prefix, which a NAT64 gateway translates to it.
+  NON_PUBLIC.addSubnet(`64:ff9b::${network}`, 96 + prefix, "ipv6");
 }
 for (const [network, prefix] of [
   ["::", 96], // unspecified, loopback, IPv4-compatible
+  ["64:ff9b:1::", 48], // local-use NAT64
   ["100::", 64], // discard
   ["2001:db8::", 32], // documentation
   ["fc00::", 7], // unique local

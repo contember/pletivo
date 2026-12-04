@@ -24,16 +24,25 @@ function stubIo(hosts: Record<string, string[]>, reply: (url: string) => Respons
 }
 
 describe("parseRemoteImagePolicy", () => {
-  test("keeps string domains and the string fields of each pattern", () => {
+  test("keeps string domains and well-formed patterns", () => {
     expect(
       parseRemoteImagePolicy({
         domains: ["a.example", 1, ""],
-        remotePatterns: [{ protocol: "https", hostname: "**.example.com", port: 443 }, "nope", null],
+        remotePatterns: [{ protocol: "https", hostname: "**.example.com" }, "nope", null],
       }),
     ).toEqual({
       domains: ["a.example"],
       remotePatterns: [{ protocol: "https", hostname: "**.example.com", port: undefined, pathname: undefined }],
     });
+  });
+
+  test("a pattern with a field of another type is dropped whole, not read as a wildcard", () => {
+    const policy = parseRemoteImagePolicy({
+      remotePatterns: [{ hostname: ["img.example.test"] }, { hostname: "img.example.test", port: 8443 }],
+    });
+    expect(policy.remotePatterns).toEqual([]);
+    expect(isRemoteImageAllowed(new URL("https://unlisted.test/a.png"), policy)).toBe(false);
+    expect(isRemoteImageAllowed(new URL("https://img.example.test:9999/a.png"), policy)).toBe(false);
   });
 
   test("an absent or malformed image config allows nothing", () => {
@@ -92,6 +101,9 @@ describe("isPublicAddress", () => {
       "fd00::1",
       "::ffff:127.0.0.1",
       "::ffff:10.0.0.1",
+      "64:ff9b::a00:1",
+      "64:ff9b::7f00:1",
+      "64:ff9b:1::a00:1",
       "not-an-ip",
     ]) {
       expect({ address, public: isPublicAddress(address) }).toEqual({ address, public: false });
@@ -99,7 +111,7 @@ describe("isPublicAddress", () => {
   });
 
   test("accepts public addresses", () => {
-    for (const address of [PUBLIC_ADDRESS, "8.8.8.8", "2606:4700::6810:1"]) {
+    for (const address of [PUBLIC_ADDRESS, "8.8.8.8", "2606:4700::6810:1", "64:ff9b::808:808"]) {
       expect({ address, public: isPublicAddress(address) }).toEqual({ address, public: true });
     }
   });
