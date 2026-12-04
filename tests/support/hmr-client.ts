@@ -1,0 +1,162 @@
+import { hmrClientScript } from "@pletivo/runtime/hmr-client";
+
+/**
+ * The HMR client is browser JS shipped as a string, so tests exercise it by evaluating it
+ * against hand-rolled stubs — enough DOM and network surface for the transport ladder and the
+ * morph pass to run, and nothing more. No DOM library: the script touches a small, stable set
+ * of globals. `DOMParser` is backed by Bun's `HTMLRewriter`, a real HTML tokenizer, so a
+ * selector matches elements of the parsed markup and never text inside a `<script>`.
+ */
+
+export interface HmrClientHarness {
+	reloads: number;
+	/** How many times the client ran morphdom on an element (head and body count separately). */
+	morphs: number;
+	requests: string[];
+	/** Run every timer whose delay has come due, oldest first, advancing a virtual clock. */
+	runTimers: (untilMs: number) => Promise<void>;
+}
+
+/** `null` means "the server is holding this one open" — what a real long-poll does. */
+export type HmrReply = { ok: boolean; status: number; body: string } | null;
+
+export const PAGE_URL = "https://preview.example/";
+
+/** Whether `html` has an element `selector` matches, per a real HTML tokenizer. */
+function hasElement(html: string, selector: string): boolean {
+	let found = false;
+	new HTMLRewriter()
+		.on(selector, {
+			element() {
+				found = true;
+			},
+		})
+		.transform(html);
+	return found;
+}
+
+export function evaluateHmrClient(respond: (url: string) => HmrReply): HmrClientHarness {
+	const morphdomImport = /import\("[^"]*\/__pletivo\/morphdom\.js"\)/;
+	const script = hmrClientScript()
+		.replace(/^\s*<script type="module">/, "")
+		.replace(/<\/script>\s*$/, "");
+	if (!morphdomImport.test(script)) throw new Error("the client no longer imports morphdom from /__pletivo/morphdom.js");
+
+	const requests: string[] = [];
+	let reloads = 0;
+	let morphs = 0;
+	let navigating = false;
+	let clock = 0;
+	let seq = 0;
+	const timers: { at: number; seq: number; fn: () => void }[] = [];
+
+	const listener = () => {};
+	const element = {
+		addEventListener: listener,
+		removeEventListener: listener,
+		querySelector: () => null,
+		querySelectorAll: () => [],
+		hasAttribute: () => false,
+	};
+
+	const scope = {
+		console: { log: listener, warn: listener },
+		window: {},
+		location: {
+			origin: "https://preview.example",
+			protocol: "https:",
+			host: "preview.example",
+			href: PAGE_URL,
+			reload: () => {
+				// A real reload tears the page down, so nothing the old script had in flight ever
+				// comes back. Modelling that is what makes a client that reloads STOP here instead
+				// of spinning — the failure then reads as "it reloaded", not as a hung test.
+				reloads++;
+				navigating = true;
+			},
+		},
+		document: { ...element, hidden: false, body: element, head: element },
+		DOMParser: class {
+			parseFromString(html: string) {
+				return {
+					documentElement: element,
+					head: element,
+					body: { ...element, querySelector: (selector: string) => (hasElement(html, selector) ? element : null) },
+				};
+			}
+		},
+		importMorphdom: () =>
+			Promise.resolve({
+				default: () => {
+					morphs++;
+				},
+			}),
+		MutationObserver: class {
+			observe() {}
+			takeRecords() {
+				return [];
+			}
+		},
+		// Both transports are refused outright, as by a proxy fronting a sleeping workspace,
+		// which pushes the client down to long-polling.
+		WebSocket: class {
+			onopen: (() => void) | null = null;
+			onmessage: (() => void) | null = null;
+			onclose: (() => void) | null = null;
+			onerror: (() => void) | null = null;
+			constructor() {
+				queueMicrotask(() => this.onclose?.());
+			}
+			close() {}
+		},
+		EventSource: class {
+			onopen: (() => void) | null = null;
+			onmessage: (() => void) | null = null;
+			onerror: (() => void) | null = null;
+			constructor() {
+				queueMicrotask(() => this.onerror?.());
+			}
+			close() {}
+		},
+		fetch: (url: string) => {
+			if (navigating) return new Promise(() => {});
+			requests.push(url);
+			const reply = respond(url);
+			if (!reply) return new Promise(() => {});
+			return Promise.resolve({ ok: reply.ok, status: reply.status, text: () => Promise.resolve(reply.body) });
+		},
+		setTimeout: (fn: () => void, ms: number) => {
+			timers.push({ at: clock + (ms ?? 0), seq: seq++, fn });
+			return timers.length;
+		},
+		clearTimeout: listener,
+	};
+
+	const keys = Object.keys(scope);
+	new Function(...keys, script.replace(morphdomImport, "importMorphdom()"))(...keys.map(k => scope[k as keyof typeof scope]));
+
+	return {
+		get reloads() {
+			return reloads;
+		},
+		get morphs() {
+			return morphs;
+		},
+		requests,
+		runTimers: async (untilMs: number) => {
+			// Bounded so a client that schedules without ever advancing fails the test instead of
+			// hanging the suite.
+			for (let fired = 0; fired < 500; fired++) {
+				await Bun.sleep(0);
+				const next = timers
+					.filter(t => t.at <= untilMs)
+					.sort((a, b) => a.at - b.at || a.seq - b.seq)[0];
+				if (!next) return;
+				timers.splice(timers.indexOf(next), 1);
+				clock = next.at;
+				next.fn();
+			}
+			throw new Error("timer budget exhausted — the client is scheduling without making progress");
+		},
+	};
+}

@@ -322,18 +322,19 @@ const HMR_TEMPLATE = `
       return;
     }
 
-    // If the server returned an error page, reload instead of morphing
-    // into a broken state where scripts won't execute.
-    if (html.indexOf("data-pletivo-error") !== -1) {
-      location.reload();
-      return;
-    }
-
     const parser = new DOMParser();
     const fresh = parser.parseFromString(html, "text/html");
 
     // If the document structure looks incompatible, just reload.
     if (!fresh.body || !fresh.documentElement) {
+      location.reload();
+      return;
+    }
+
+    // If the server returned an error page, reload instead of morphing
+    // into a broken state where scripts won't execute. Checked on the
+    // parsed body: this very script contains the attribute name as text.
+    if (fresh.body.querySelector("[data-pletivo-error]")) {
       location.reload();
       return;
     }
