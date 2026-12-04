@@ -30,18 +30,29 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === "string" && value !== "" ? value : undefined;
 }
 
-const PATTERN_FIELDS = ["protocol", "hostname", "port", "pathname"] as const;
+/** What Astro's schema (zod) parses as an object: not an array, Date, Map, Set or thenable. */
+function isSchemaObject(value: unknown): value is object {
+  if (typeof value !== "object" || value === null) return false;
+  if (Array.isArray(value) || value instanceof Date || value instanceof Map || value instanceof Set) return false;
+  return !("then" in value && typeof value.then === "function");
+}
 
 /** A pattern whose every field is absent or a string, as Astro's schema requires; else null. */
 function parseRemotePattern(pattern: unknown): RemotePattern | null {
-  if (typeof pattern !== "object" || pattern === null || Array.isArray(pattern)) return null;
-  const record: Record<string, unknown> = { ...pattern };
-  if (PATTERN_FIELDS.some((field) => record[field] !== undefined && typeof record[field] !== "string")) return null;
+  if (!isSchemaObject(pattern)) return null;
+  // Property reads, as zod does them: getters, inherited and non-enumerable fields count.
+  const values = {
+    protocol: "protocol" in pattern ? pattern.protocol : undefined,
+    hostname: "hostname" in pattern ? pattern.hostname : undefined,
+    port: "port" in pattern ? pattern.port : undefined,
+    pathname: "pathname" in pattern ? pattern.pathname : undefined,
+  };
+  if (Object.values(values).some((value) => value !== undefined && typeof value !== "string")) return null;
   return {
-    protocol: optionalString(record.protocol),
-    hostname: optionalString(record.hostname),
-    port: optionalString(record.port),
-    pathname: optionalString(record.pathname),
+    protocol: optionalString(values.protocol),
+    hostname: optionalString(values.hostname),
+    port: optionalString(values.port),
+    pathname: optionalString(values.pathname),
   };
 }
 
