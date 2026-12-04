@@ -599,6 +599,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
             .join("\n\n"),
         )}</pre>`
       : "";
+    // The HMR client reloads on an element with data-pletivo-error in <body>; tests/unit/hmr-client-error-page.test.ts copies this markup.
     return `<html><body>${context}<pre data-pletivo-error style="color:red;white-space:pre-wrap;font-family:monospace;padding:2rem">${escapeHtmlSimple(msg)}</pre>${hmrClientScript()}</body></html>`;
   }
 

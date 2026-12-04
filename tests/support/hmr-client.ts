@@ -78,11 +78,9 @@ export function evaluateHmrClient(respond: (url: string) => HmrReply): HmrClient
 		document: { ...element, hidden: false, body: element, head: element },
 		DOMParser: class {
 			parseFromString(html: string) {
-				return {
-					documentElement: element,
-					head: element,
-					body: { ...element, querySelector: (selector: string) => (hasElement(html, selector) ? element : null) },
-				};
+				// Every querySelector searches the whole parsed page, not only its own subtree.
+				const parsed = { ...element, querySelector: (selector: string) => (hasElement(html, selector) ? element : null) };
+				return { ...parsed, documentElement: parsed, head: parsed, body: parsed };
 			}
 		},
 		importMorphdom: () =>
