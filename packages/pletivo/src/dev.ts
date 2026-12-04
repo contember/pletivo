@@ -36,6 +36,7 @@ import {
 import { resolveConfigWatchFiles, watchConfigFiles, type ConfigWatcher } from "./dev-config-watch";
 import { createSnapshotStore } from "./dev-snapshots";
 import { createIdleRecycler, isHmrTransportPath, resolveIdleRecycleMs, type IdleRecycler } from "./dev-idle-recycle";
+import { createDevFileServer } from "./dev-file-access";
 import { describeConfigChange, isSupervisedChild, RESTART_EXIT_CODE } from "./dev-supervisor";
 import { resolveI18nConfig } from "@pletivo/core/i18n/config";
 import { computeCurrentLocale, parsePreferredLocales } from "@pletivo/core/i18n/helpers";
@@ -201,6 +202,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
   const pagesDir = path.join(projectRoot, config.srcDir, "pages");
   const publicDir = path.join(projectRoot, config.publicDir);
   const islandsDir = path.join(projectRoot, config.srcDir, "islands");
+  const serveDevFile = createDevFileServer(projectRoot);
 
   const sockets = new Set<ServerWebSocket<unknown>>();
   const sseClients = new Set<ReadableStreamDefaultController>();
@@ -1232,28 +1234,14 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       // `/@image/hero.png?f=/abs/path/hero.png` that point to the
       // original unoptimized source file.
       if (pathname.startsWith("/@image/")) {
-        const fsPathParam = url.searchParams.get("f");
-        if (fsPathParam) {
-          const file = Bun.file(fsPathParam);
-          if (await file.exists()) {
-            return new Response(file);
-          }
-        }
-        return new Response("Image not found", { status: 404 });
+        return serveDevFile("image", url.searchParams.get("f"));
       }
 
       // Serve `?url`-imported assets in dev mode. `registerUrlAsset()` returns
       // URLs like `/@asset/contact-form.js?f=/abs/path/contact-form.js` that
       // point to the original file, served as-is (Bun infers the content type).
       if (pathname.startsWith("/@asset/")) {
-        const fsPathParam = url.searchParams.get("f");
-        if (fsPathParam) {
-          const file = Bun.file(fsPathParam);
-          if (await file.exists()) {
-            return new Response(file);
-          }
-        }
-        return new Response("Asset not found", { status: 404 });
+        return serveDevFile("asset", url.searchParams.get("f"));
       }
 
       // Serve bundled CSS from src/ on-the-fly. Scoped styles from <style>
