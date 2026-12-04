@@ -48,26 +48,40 @@ afterAll(async () => {
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-/** The HMR message the server sends for writing `file`, read through the long-poll transport. */
-async function messageFor(file: string, content: string): Promise<unknown> {
-  const poll = fetch(`${server.url}/__hmr_poll`, { signal: AbortSignal.timeout(15_000) }).then((r) => r.json());
-  // The poll must be waiting before the change, or the message goes to nobody.
-  await Bun.sleep(300);
-  fs.writeFileSync(path.join(root, file), content);
-  const message = await poll;
-  // Let any further watcher events of the same write pass before the next poll.
-  await Bun.sleep(500);
-  return message;
+function poll(timeoutMs: number): Promise<unknown> {
+  return fetch(`${server.url}/__hmr_poll`, { signal: AbortSignal.timeout(timeoutMs) }).then((r) => r.json());
+}
+
+/**
+ * Every HMR message the server sends for writing `file`, read through the long-poll transport.
+ * The file is rewritten until a waiting poll answers, so no fixed delay has to cover the poll
+ * reaching the server; then polls drain the further watcher events of those writes until quiet.
+ */
+async function messagesFor(file: string, content: string): Promise<unknown[]> {
+  let answered = false;
+  const first = poll(15_000).finally(() => {
+    answered = true;
+  });
+  while (!answered) {
+    fs.writeFileSync(path.join(root, file), content);
+    await Promise.race([first.catch(() => {}), Bun.sleep(200)]);
+  }
+  const messages = [await first];
+  for (;;) {
+    const next = await poll(1_000).catch(() => null);
+    if (next === null) return messages;
+    messages.push(next);
+  }
 }
 
 describe("pletivo dev HMR update type", () => {
   test("a Markdown page edit is an html update", async () => {
-    expect(await messageFor("src/pages/about.md", "# About, edited\n")).toEqual({ type: "html" });
+    const messages = await messagesFor("src/pages/about.md", "# About, edited\n");
+    expect(new Set(messages.map((m) => JSON.stringify(m)))).toEqual(new Set([JSON.stringify({ type: "html" })]));
   });
 
   test("an island edit is a full reload", async () => {
-    expect(
-      await messageFor("src/islands/Counter.tsx", "export default function Counter() { return <b>1</b>; }\n"),
-    ).toEqual({ type: "reload" });
+    const messages = await messagesFor("src/islands/Counter.tsx", "export default function Counter() { return <b>1</b>; }\n");
+    expect(new Set(messages.map((m) => JSON.stringify(m)))).toEqual(new Set([JSON.stringify({ type: "reload" })]));
   });
 });
