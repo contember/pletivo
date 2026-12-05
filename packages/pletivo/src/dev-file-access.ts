@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { findProjectWorkspaceRoot } from "./prepare/inputs";
 
 /**
  * Guards the dev server's `/@image/` and `/@asset/` routes, which serve a source file named
@@ -7,7 +8,9 @@ import path from "node:path";
  * the dev server can read is one URL away from anyone who can reach the server.
  *
  * A file is served only when its real path (symlinks and `..` resolved) lies inside the real
- * project root, and no segment of that real path is `.git` or starts with `.env`. Both rules
+ * served root, and no segment of that real path is `.git` or starts with `.env`. The served root
+ * is the workspace the project is a member of (as `pletivo prepare` finds it), else the project:
+ * a monorepo site imports images from sibling packages and the root `node_modules`. Both rules
  * apply to the file that is read, not to the spelling of the request: a symlink named `.env`
  * that points at another project file serves that file, which its own path serves anyway.
  * Everything else answers the same 404 as a missing file, so the route does not tell which
@@ -21,10 +24,10 @@ const NOT_FOUND_TEXT = { image: "Image not found", asset: "Asset not found" } as
 
 export type DevFileKind = keyof typeof NOT_FOUND_TEXT;
 
-/** The project root as configured (absolute) and as a real path; a symlinked root differs. */
+/** The project root as configured (absolute), and the real directory files may be served from. */
 interface DevFileRoot {
   root: string;
-  realRoot: string;
+  servedRoot: string;
 }
 
 function isRefusedSegment(segment: string): boolean {
@@ -40,28 +43,29 @@ function segmentsBelow(root: string, file: string): string[] | null {
   return relative.split(path.sep);
 }
 
-function devFileRoot(projectRoot: string): DevFileRoot {
+async function devFileRoot(projectRoot: string): Promise<DevFileRoot> {
   const root = path.resolve(projectRoot);
-  return { root, realRoot: fs.realpathSync(root) };
+  const realProject = await fs.promises.realpath(root);
+  return { root, servedRoot: (await findProjectWorkspaceRoot(realProject)) ?? realProject };
 }
 
 /** The real path of `requested` if the dev server may serve it, otherwise null. */
-async function resolveDevFile({ root, realRoot }: DevFileRoot, requested: string): Promise<string | null> {
+async function resolveDevFile({ root, servedRoot }: DevFileRoot, requested: string): Promise<string | null> {
   let real: string;
   try {
     real = await fs.promises.realpath(path.resolve(root, requested));
   } catch {
     return null;
   }
-  const segments = segmentsBelow(realRoot, real);
+  const segments = segmentsBelow(servedRoot, real);
   if (segments === null || segments.some(isRefusedSegment)) return null;
   const stat = await fs.promises.stat(real).catch(() => null);
   return stat?.isFile() ? real : null;
 }
 
-/** Serves the `?f=` file of a `/@image/` or `/@asset/` request, confined to `projectRoot`. */
-export function createDevFileServer(projectRoot: string) {
-  const root = devFileRoot(projectRoot);
+/** Serves the `?f=` file of a `/@image/` or `/@asset/` request, confined to `projectRoot` or its workspace. */
+export async function createDevFileServer(projectRoot: string) {
+  const root = await devFileRoot(projectRoot);
   return async function serveDevFile(kind: DevFileKind, requested: string | null): Promise<Response> {
     const file = requested ? await resolveDevFile(root, requested) : null;
     if (!requested || !file) return new Response(NOT_FOUND_TEXT[kind], { status: 404 });

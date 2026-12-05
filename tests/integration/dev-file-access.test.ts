@@ -19,19 +19,7 @@ beforeAll(async () => {
   fs.mkdirSync(path.join(root, "src/assets"));
   fs.mkdirSync(path.join(root, ".git"));
   fs.mkdirSync(path.join(tmp, "outside"));
-  fs.writeFileSync(
-    path.join(root, "tsconfig.json"),
-    JSON.stringify({
-      compilerOptions: {
-        jsx: "react-jsx",
-        jsxImportSource: "pletivo",
-        paths: {
-          "pletivo/jsx-runtime": [path.join(runtime, "jsx-runtime.ts")],
-          "pletivo/jsx-dev-runtime": [path.join(runtime, "jsx-runtime.ts")],
-        },
-      },
-    }),
-  );
+  writeTsconfig(root);
   fs.writeFileSync(
     path.join(root, "src/pages/index.tsx"),
     `import image from "../assets/test.png";
@@ -60,6 +48,22 @@ afterAll(async () => {
   await server?.stop();
   fs.rmSync(tmp, { recursive: true, force: true });
 });
+
+function writeTsconfig(directory: string) {
+  fs.writeFileSync(
+    path.join(directory, "tsconfig.json"),
+    JSON.stringify({
+      compilerOptions: {
+        jsx: "react-jsx",
+        jsxImportSource: "pletivo",
+        paths: {
+          "pletivo/jsx-runtime": [path.join(runtime, "jsx-runtime.ts")],
+          "pletivo/jsx-dev-runtime": [path.join(runtime, "jsx-runtime.ts")],
+        },
+      },
+    }),
+  );
+}
 
 function get(pathAndQuery: string): Promise<Response> {
   return fetch(`${server.url}${pathAndQuery}`);
@@ -91,5 +95,47 @@ describe("pletivo dev /@image/ and /@asset/", () => {
       const response = await get(url);
       expect({ url, status: response.status }).toEqual({ url, status: 404 });
     }
+  });
+});
+
+// The dev server runs from the web app's folder; its image comes from a sibling package.
+describe("pletivo dev /@image/ in a workspace member", () => {
+  let workspace: string;
+  let site: DevServer;
+
+  beforeAll(async () => {
+    workspace = path.join(tmp, "workspace");
+    const web = path.join(workspace, "packages/web");
+    fs.mkdirSync(path.join(workspace, ".git"), { recursive: true });
+    fs.mkdirSync(path.join(workspace, "packages/ui"), { recursive: true });
+    fs.mkdirSync(path.join(web, "src/pages"), { recursive: true });
+    fs.writeFileSync(path.join(workspace, "package.json"), JSON.stringify({ private: true, workspaces: ["packages/*"] }));
+    fs.writeFileSync(path.join(workspace, ".env"), "SECRET=1");
+    fs.copyFileSync(png, path.join(workspace, "packages/ui/logo.png"));
+    fs.writeFileSync(path.join(web, "package.json"), JSON.stringify({ name: "web", private: true }));
+    writeTsconfig(web);
+    fs.writeFileSync(
+      path.join(web, "src/pages/index.tsx"),
+      `import logo from "../../../ui/logo.png";
+
+export default function Page() {
+  return <html><body><img src={logo.src} /></body></html>;
+}
+`,
+    );
+    site = await startDevServer({ cwd: web, args: ["--no-restart"] });
+  });
+
+  afterAll(async () => {
+    await site?.stop();
+  });
+
+  test("serves the sibling package's image and refuses the workspace's .env", async () => {
+    const html = await (await fetch(`${site.url}/`)).text();
+    const urls = [...html.matchAll(/"(\/@image\/[^"]+)"/g)].map((match) => match[1].replaceAll("&amp;", "&"));
+    expect(urls).toHaveLength(1);
+    expect((await fetch(`${site.url}${urls[0]}`)).status).toBe(200);
+    expect((await fetch(`${site.url}/@asset/x.js?f=${path.join(workspace, ".env")}`)).status).toBe(404);
+    expect((await fetch(`${site.url}/@asset/x.js?f=${path.join(tmp, "outside/secret.txt")}`)).status).toBe(404);
   });
 });
