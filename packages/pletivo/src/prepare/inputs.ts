@@ -9,15 +9,23 @@ import { isMissingFile, normalizePath } from "./paths";
 
 /** `projectRoot` is a real path: a symlinked site is looked up where it really lives. */
 export async function readProjectInputs(projectRoot: string): Promise<ArtifactInput[]> {
-  const site = fileReader(projectRoot);
+  const workspaceRoot = await findProjectWorkspaceRoot(projectRoot);
+  return readPrepareInputs(
+    fileReader(projectRoot),
+    workspaceRoot === null ? {} : { workspaceRoot: fileReader(workspaceRoot) },
+  );
+}
+
+/**
+ * The absolute path of the workspace `projectRoot` is a member of (`findWorkspaceRoot`),
+ * searched no higher than the repository it is checked out in; null when it is not a member.
+ */
+export async function findProjectWorkspaceRoot(projectRoot: string): Promise<string | null> {
   const top = repositoryRoot(projectRoot);
   const workspaceRoot = await findWorkspaceRoot(normalizePath(path.relative(top, projectRoot)), (directory) =>
     fileReader(path.join(top, directory)),
   );
-  return readPrepareInputs(
-    site,
-    workspaceRoot === null ? {} : { workspaceRoot: fileReader(path.join(top, workspaceRoot)) },
-  );
+  return workspaceRoot === null ? null : path.join(top, workspaceRoot);
 }
 
 /**

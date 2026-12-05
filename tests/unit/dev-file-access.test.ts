@@ -7,9 +7,9 @@ import { createDevFileServer } from "../../packages/pletivo/src/dev-file-access"
 // A project root and, beside it, a directory standing in for the rest of the machine.
 let tmp: string;
 let root: string;
-let serve: ReturnType<typeof createDevFileServer>;
+let serve: Awaited<ReturnType<typeof createDevFileServer>>;
 
-beforeAll(() => {
+beforeAll(async () => {
   tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pletivo-dev-file-access-")));
   root = path.join(tmp, "project");
   const outside = path.join(tmp, "outside");
@@ -36,7 +36,7 @@ beforeAll(() => {
   fs.symlinkSync(path.join(root, "config"), path.join(root, "packages/web/.git"));
   fs.writeFileSync(path.join(root, "src/assets/script.txt"), "script");
   fs.symlinkSync(path.join(root, "src/assets/script.txt"), path.join(root, "src/assets/script.js"));
-  serve = createDevFileServer(root);
+  serve = await createDevFileServer(root);
 });
 
 afterAll(() => {
@@ -128,9 +128,94 @@ describe("dev /@image/ and /@asset/ file access", () => {
   test("a root reached through a symlink still serves its own files", async () => {
     const linkedRoot = path.join(tmp, "linked-project");
     fs.symlinkSync(root, linkedRoot);
-    const viaLink = createDevFileServer(linkedRoot);
+    const viaLink = await createDevFileServer(linkedRoot);
     const response = await viaLink("image", path.join(linkedRoot, "src/assets/hero.png"));
     expect(response.status).toBe(200);
     expect((await viaLink("image", path.join(linkedRoot, "src/assets/leak.png"))).status).toBe(404);
+  });
+});
+
+// A monorepo site imports images from sibling packages and the root node_modules, so the
+// served root widens to the workspace the site is a member of, and no further.
+describe("dev /@image/ and /@asset/ file access in a workspace", () => {
+  let workspace: string;
+  let site: string;
+
+  function write(file: string, content: string) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  }
+
+  beforeAll(() => {
+    workspace = path.join(tmp, "workspace");
+    site = path.join(workspace, "packages/web");
+    write(path.join(workspace, "package.json"), JSON.stringify({ workspaces: ["packages/*"] }));
+    write(path.join(workspace, ".git/config"), "git config");
+    write(path.join(workspace, ".env"), "SECRET=1");
+    write(path.join(workspace, "packages/ui/logo.png"), "ui logo");
+    write(path.join(workspace, "node_modules/.bun/icons@1.0.0/node_modules/icons/star.svg"), "star");
+    write(path.join(site, "package.json"), JSON.stringify({ name: "web" }));
+    write(path.join(site, "src/assets/hero.png"), "hero");
+    write(path.join(tmp, "workspace-neighbour/secret.txt"), "neighbour");
+  });
+
+  test("serves the site's files, a sibling package's and the root node_modules'", async () => {
+    const serveSite = await createDevFileServer(site);
+    expect(await (await serveSite("image", path.join(site, "src/assets/hero.png"))).text()).toBe("hero");
+    expect(await (await serveSite("image", path.join(workspace, "packages/ui/logo.png"))).text()).toBe("ui logo");
+    expect(await (await serveSite("image", "../ui/logo.png")).text()).toBe("ui logo");
+    const star = path.join(workspace, "node_modules/.bun/icons@1.0.0/node_modules/icons/star.svg");
+    expect(await (await serveSite("image", star)).text()).toBe("star");
+  });
+
+  test("still refuses .git, .env and anything outside the workspace", async () => {
+    const serveSite = await createDevFileServer(site);
+    for (const requested of [
+      path.join(workspace, ".git/config"),
+      path.join(workspace, ".env"),
+      "../../.git/config",
+      "../../.env",
+      "../../../workspace-neighbour/secret.txt",
+      path.join(tmp, "workspace-neighbour/secret.txt"),
+      "/etc/hostname",
+    ]) {
+      const response = await serveSite("asset", requested);
+      expect({ requested, status: response.status }).toEqual({ requested, status: 404 });
+    }
+  });
+
+  test("an ancestor whose workspaces do not list the site does not widen the root", async () => {
+    const other = path.join(tmp, "unlisted");
+    write(path.join(other, "package.json"), JSON.stringify({ workspaces: ["apps/*"] }));
+    write(path.join(other, "packages/ui/logo.png"), "ui logo");
+    write(path.join(other, "packages/web/package.json"), JSON.stringify({ name: "web" }));
+    write(path.join(other, "packages/web/hero.png"), "hero");
+    const serveSite = await createDevFileServer(path.join(other, "packages/web"));
+    expect((await serveSite("image", path.join(other, "packages/web/hero.png"))).status).toBe(200);
+    expect((await serveSite("image", path.join(other, "packages/ui/logo.png"))).status).toBe(404);
+  });
+
+  test("an ancestor that cannot be read leaves the project as the root instead of failing", async () => {
+    const broken = path.join(tmp, "broken");
+    write(path.join(broken, "packages/ui/logo.png"), "ui logo");
+    write(path.join(broken, "packages/web/package.json"), JSON.stringify({ name: "web" }));
+    write(path.join(broken, "packages/web/hero.png"), "hero");
+    // A symlink to itself: reading it fails with ELOOP, not as a missing file, even as root.
+    fs.symlinkSync(path.join(broken, "packages/package.json"), path.join(broken, "packages/package.json"));
+    const serveSite = await createDevFileServer(path.join(broken, "packages/web"));
+    expect((await serveSite("image", path.join(broken, "packages/web/hero.png"))).status).toBe(200);
+    expect((await serveSite("image", path.join(broken, "packages/ui/logo.png"))).status).toBe(404);
+  });
+
+  test("a workspace above the site's own repository does not widen the root", async () => {
+    const above = path.join(tmp, "above");
+    write(path.join(above, "package.json"), JSON.stringify({ workspaces: ["site"] }));
+    write(path.join(above, "other.txt"), "other");
+    write(path.join(above, "site/package.json"), JSON.stringify({ name: "site" }));
+    write(path.join(above, "site/.git/HEAD"), "ref: refs/heads/main");
+    write(path.join(above, "site/hero.png"), "hero");
+    const serveSite = await createDevFileServer(path.join(above, "site"));
+    expect((await serveSite("image", path.join(above, "site/hero.png"))).status).toBe(200);
+    expect((await serveSite("asset", path.join(above, "other.txt"))).status).toBe(404);
   });
 });

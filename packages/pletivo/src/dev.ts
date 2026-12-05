@@ -194,7 +194,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
   const pagesDir = path.join(projectRoot, config.srcDir, "pages");
   const publicDir = path.join(projectRoot, config.publicDir);
   const islandsDir = path.join(projectRoot, config.srcDir, "islands");
-  const serveDevFile = createDevFileServer(projectRoot);
+  const serveDevFile = await createDevFileServer(projectRoot);
 
   const sockets = new Set<ServerWebSocket<unknown>>();
   const sseClients = new Set<ReadableStreamDefaultController>();
