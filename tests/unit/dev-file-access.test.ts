@@ -195,6 +195,18 @@ describe("dev /@image/ and /@asset/ file access in a workspace", () => {
     expect((await serveSite("image", path.join(other, "packages/ui/logo.png"))).status).toBe(404);
   });
 
+  test("an ancestor that cannot be read leaves the project as the root instead of failing", async () => {
+    const broken = path.join(tmp, "broken");
+    write(path.join(broken, "packages/ui/logo.png"), "ui logo");
+    write(path.join(broken, "packages/web/package.json"), JSON.stringify({ name: "web" }));
+    write(path.join(broken, "packages/web/hero.png"), "hero");
+    // A symlink to itself: reading it fails with ELOOP, not as a missing file, even as root.
+    fs.symlinkSync(path.join(broken, "packages/package.json"), path.join(broken, "packages/package.json"));
+    const serveSite = await createDevFileServer(path.join(broken, "packages/web"));
+    expect((await serveSite("image", path.join(broken, "packages/web/hero.png"))).status).toBe(200);
+    expect((await serveSite("image", path.join(broken, "packages/ui/logo.png"))).status).toBe(404);
+  });
+
   test("a workspace above the site's own repository does not widen the root", async () => {
     const above = path.join(tmp, "above");
     write(path.join(above, "package.json"), JSON.stringify({ workspaces: ["site"] }));

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { findProjectWorkspaceRoot } from "./prepare/inputs";
 
@@ -46,7 +47,31 @@ function segmentsBelow(root: string, file: string): string[] | null {
 async function devFileRoot(projectRoot: string): Promise<DevFileRoot> {
   const root = path.resolve(projectRoot);
   const realProject = await fs.promises.realpath(root);
-  return { root, servedRoot: (await findProjectWorkspaceRoot(realProject)) ?? realProject };
+  return { root, servedRoot: (await servedWorkspace(realProject)) ?? realProject };
+}
+
+/**
+ * The workspace to serve from, or null to serve the project alone. Without a `.git` the search
+ * runs up to `/`, so a workspace that would expose the home directory or the filesystem is not
+ * taken, and an ancestor that cannot be read does not stop the dev server from starting.
+ */
+async function servedWorkspace(realProject: string): Promise<string | null> {
+  let workspace: string | null;
+  try {
+    workspace = await findProjectWorkspaceRoot(realProject);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    console.error(`  /@image/ and /@asset/ serve only the project: its workspace could not be read (${reason})`);
+    return null;
+  }
+  if (workspace === null) return null;
+  const home = await fs.promises.realpath(os.homedir()).catch(() => null);
+  const exposesHome = home !== null && (workspace === home || segmentsBelow(workspace, home) !== null);
+  if (exposesHome || workspace === path.parse(workspace).root) {
+    console.error(`  /@image/ and /@asset/ serve only the project: its workspace ${workspace} contains the home directory or is /`);
+    return null;
+  }
+  return workspace;
 }
 
 /** The real path of `requested` if the dev server may serve it, otherwise null. */

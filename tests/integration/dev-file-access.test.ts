@@ -139,3 +139,32 @@ export default function Page() {
     expect((await fetch(`${site.url}/@asset/x.js?f=${path.join(tmp, "outside/secret.txt")}`)).status).toBe(404);
   });
 });
+
+// Without a .git the workspace search runs up to /; a workspace holding the home directory is not served.
+describe("pletivo dev /@image/ in a workspace that contains the home directory", () => {
+  let home: string;
+  let site: DevServer;
+
+  beforeAll(async () => {
+    home = path.join(tmp, "home");
+    const web = path.join(home, "packages/web");
+    fs.mkdirSync(path.join(home, "packages/ui"), { recursive: true });
+    fs.mkdirSync(path.join(web, "src/pages"), { recursive: true });
+    fs.writeFileSync(path.join(home, "package.json"), JSON.stringify({ private: true, workspaces: ["packages/*"] }));
+    fs.writeFileSync(path.join(home, "packages/ui/logo.png"), "ui logo");
+    fs.writeFileSync(path.join(web, "package.json"), JSON.stringify({ name: "web", private: true }));
+    fs.writeFileSync(path.join(web, "hero.png"), "hero");
+    writeTsconfig(web);
+    fs.writeFileSync(path.join(web, "src/pages/index.tsx"), "export default function Page() {\n  return <html><body /></html>;\n}\n");
+    site = await startDevServer({ cwd: web, args: ["--no-restart"], env: { ...process.env, HOME: home } });
+  });
+
+  afterAll(async () => {
+    await site?.stop();
+  });
+
+  test("serves the project's own files and refuses the sibling package", async () => {
+    expect((await fetch(`${site.url}/@image/x.png?f=${path.join(home, "packages/web/hero.png")}`)).status).toBe(200);
+    expect((await fetch(`${site.url}/@image/x.png?f=${path.join(home, "packages/ui/logo.png")}`)).status).toBe(404);
+  });
+});
