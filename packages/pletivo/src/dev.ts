@@ -638,6 +638,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
   async function collectDevHoistedCss(): Promise<string | null> {
     clearCollectedCss("hoisted:");
     for (const entry of getAllHoistedScripts()) {
+      const version = getDevVersion();
       await collectCssSideEffectImports(entry.sourceFile, entry.code, `hoisted:${entry.hash}`, {
         bundleExternalCss: false,
       });
@@ -648,7 +649,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       const js = jsOutputFromBuild(result.outputs);
       if (js) {
         const bytes = new Uint8Array(await js.arrayBuffer());
-        setHoistedBundleCache(entry.hash, bytes);
+        setHoistedBundleCache(entry.hash, version, bytes);
       }
     }
     return null;
@@ -1148,12 +1149,11 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
         });
       }
 
-      // Serve hoisted <script> bundles on-the-fly. The hash uniquely
-      // identifies the script body, so a stale URL is never re-requested
-      // — we cache the build output indefinitely.
+      // Serve hoisted <script> bundles on-the-fly, cached until the next source change.
       if (pathname.startsWith(HOISTED_URL_PATH) && pathname.endsWith(".js")) {
         const hash = pathname.slice(HOISTED_URL_PATH.length, -".js".length);
-        const cached = getHoistedBundleCache(hash);
+        const version = getDevVersion();
+        const cached = getHoistedBundleCache(hash, version);
         if (cached) {
           return new Response(cached, {
             headers: { "Content-Type": "application/javascript" },
@@ -1166,7 +1166,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
         const js = jsOutputFromBuild(result.outputs);
         if (result.success && js) {
           const bytes = new Uint8Array(await js.arrayBuffer());
-          setHoistedBundleCache(hash, bytes);
+          setHoistedBundleCache(hash, version, bytes);
           return new Response(bytes, {
             headers: { "Content-Type": "application/javascript" },
           });
