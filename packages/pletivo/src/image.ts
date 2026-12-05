@@ -462,6 +462,9 @@ const SHARP_MISSING = "sharp isn't installed";
 const SHARP_WASM =
   "the sharp found is its WebAssembly build, which blocks the whole process on its first image under Bun";
 
+// sharp falls back to WebAssembly when its native build cannot load, also with node_modules.
+const SHARP_NATIVE_HINT = "If it is installed, its native build does not load on this machine; see sharp's install docs.";
+
 let sharpFactory: SharpFactory | null | undefined;
 /** Why `loadSharp()` returned null. */
 let sharpUnavailable = SHARP_MISSING;
@@ -527,7 +530,8 @@ function requireSharp(): SharpModule | null {
  * cdn-cgi transform was requested but can't actually run.
  */
 export function sharpUnavailableReason(): string | null {
-  return loadSharp() === null ? sharpUnavailable : null;
+  if (loadSharp() !== null) return null;
+  return sharpUnavailable === SHARP_WASM ? `${SHARP_WASM}. ${SHARP_NATIVE_HINT}` : sharpUnavailable;
 }
 
 export async function processImages(
@@ -556,6 +560,7 @@ export async function processImages(
   if (needsSharp && !sharp) {
     console.warn(`  ${sharpUnavailable} — images will be copied without optimization.`);
     console.warn("  Install native sharp for resize + format conversion: bun add sharp");
+    if (sharpUnavailable === SHARP_WASM) console.warn(`  ${SHARP_NATIVE_HINT}`);
   }
 
   let count = 0;

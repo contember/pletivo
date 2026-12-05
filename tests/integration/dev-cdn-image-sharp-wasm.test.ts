@@ -49,17 +49,17 @@ describe("pletivo dev /cdn-cgi/image with sharp's WebAssembly build", () => {
   test("answers within a bounded time and says why it did not resize", async () => {
     const started = performance.now();
     const response = await fetch(`${server.url}/cdn-cgi/image/width=10/real.png`, {
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(4_000),
     });
     expect(response.status).toBe(200);
     expect(Buffer.from(await response.arrayBuffer()).equals(png)).toBe(true);
-    expect(performance.now() - started).toBeLessThan(10_000);
+    expect(performance.now() - started).toBeLessThan(4_000);
     expect(server.output()).toContain("the sharp found is its WebAssembly build");
     expect(server.output()).toContain("bun add sharp");
-  });
+  }, 15_000);
 
   test("the server keeps answering", async () => {
-    const response = await fetch(`${server.url}/`, { signal: AbortSignal.timeout(10_000) });
+    const response = await fetch(`${server.url}/`, { signal: AbortSignal.timeout(4_000) });
     expect(response.status).toBe(200);
-  });
+  }, 15_000);
 });
