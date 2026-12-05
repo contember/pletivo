@@ -7,7 +7,7 @@ import {
   imageContentType,
   parseCdnCgiImageUrl,
   resolveCfTargetFormat,
-  sharpAvailable,
+  sharpUnavailableReason,
   transformCfImage,
 } from "./image";
 
@@ -79,12 +79,13 @@ export function createCdnImageServer({ publicDir, remotePolicy, transform = tran
       if (out) {
         data = out.data;
         contentType = out.contentType;
-      } else if (sourceFormat !== "svg" && !sharpAvailable() && !warnedNoSharp) {
+      } else if (sourceFormat !== "svg" && !warnedNoSharp) {
         // out === null → sharp unavailable or SVG: the original is served as it is. For a
-        // non-SVG source that means sharp is missing; say so once.
+        // non-SVG source that means sharp is unusable; say why once.
         warnedNoSharp = true;
-        console.warn("  /cdn-cgi/image requested but sharp isn't installed — serving originals without resizing.");
-        console.warn("  Install sharp for dev image resizing: bun add sharp");
+        const reason = sharpUnavailableReason() ?? "sharp is unavailable";
+        console.warn(`  /cdn-cgi/image requested but ${reason} — serving originals without resizing.`);
+        console.warn("  Install native sharp for dev image resizing: bun add sharp");
       }
     } catch (e) {
       console.error(`cdn-cgi image transform failed for ${source}:`, e);
