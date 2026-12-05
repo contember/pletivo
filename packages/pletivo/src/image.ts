@@ -454,7 +454,20 @@ type SharpFactory = (
   input: string | Buffer | Uint8Array | ArrayBuffer,
 ) => SharpPipeline;
 
+/** The module as `require("sharp")` returns it; `versions` lists the libraries of the build. */
+type SharpModule = SharpFactory & { versions?: Record<string, string | undefined> };
+
+const SHARP_MISSING = "sharp isn't installed";
+// Bun auto-installs this build for a project with no node_modules above it.
+const SHARP_WASM =
+  "the sharp found is its WebAssembly build, which blocks the whole process on its first image under Bun";
+
+// sharp falls back to WebAssembly when its native build cannot load, also with node_modules.
+const SHARP_NATIVE_HINT = "If it is installed, its native build does not load on this machine; see sharp's install docs.";
+
 let sharpFactory: SharpFactory | null | undefined;
+/** Why `loadSharp()` returned null. */
+let sharpUnavailable = SHARP_MISSING;
 let sharpResolveBase: string | undefined;
 
 /**
@@ -472,33 +485,53 @@ export function setSharpResolveBase(dir: string): void {
   }
 }
 
-/** Lazily require `sharp`, caching the result (and the failure). */
+/**
+ * Lazily require `sharp`, caching the result (and the failure). The WebAssembly build counts
+ * as unavailable: it never returns from its first call, so no timeout could cut it short.
+ */
 function loadSharp(): SharpFactory | null {
   if (sharpFactory !== undefined) return sharpFactory;
+  const sharp = requireSharp();
+  if (sharp === null) {
+    sharpUnavailable = SHARP_MISSING;
+    sharpFactory = null;
+  } else if (sharp.versions?.emscripten !== undefined) {
+    sharpUnavailable = SHARP_WASM;
+    sharpFactory = null;
+  } else {
+    sharpFactory = sharp;
+  }
+  return sharpFactory;
+}
+
+function requireSharp(): SharpModule | null {
   // Prefer resolving from the consumer project (handles the symlinked
   // pletivo case), then fall back to a bare require against this module.
   const bases = [sharpResolveBase, process.cwd()].filter(Boolean) as string[];
   for (const base of bases) {
     try {
       const req = createRequire(path.join(base, "__pletivo_resolve__.js"));
-      sharpFactory = req("sharp") as SharpFactory;
-      return sharpFactory;
+      const sharp: SharpModule = req("sharp");
+      return sharp;
     } catch {
       // try the next base
     }
   }
   try {
-    sharpFactory = require("sharp") as SharpFactory;
+    const sharp: SharpModule = require("sharp");
+    return sharp;
   } catch {
-    sharpFactory = null;
+    return null;
   }
-  return sharpFactory;
 }
 
-/** Whether `sharp` is importable — lets the dev server warn when a
- * cdn-cgi transform was requested but can't actually run. */
-export function sharpAvailable(): boolean {
-  return loadSharp() !== null;
+/**
+ * Why `sharp` cannot transform images, or null when it can — lets the dev server warn when a
+ * cdn-cgi transform was requested but can't actually run.
+ */
+export function sharpUnavailableReason(): string | null {
+  if (loadSharp() !== null) return null;
+  return sharpUnavailable === SHARP_WASM ? `${SHARP_WASM}. ${SHARP_NATIVE_HINT}` : sharpUnavailable;
 }
 
 export async function processImages(
@@ -525,10 +558,9 @@ export async function processImages(
   );
   const sharp = needsSharp ? loadSharp() : null;
   if (needsSharp && !sharp) {
-    console.warn(
-      "  sharp not installed — images will be copied without optimization.",
-    );
-    console.warn('  Install sharp for resize + format conversion: bun add sharp');
+    console.warn(`  ${sharpUnavailable} — images will be copied without optimization.`);
+    console.warn("  Install native sharp for resize + format conversion: bun add sharp");
+    if (sharpUnavailable === SHARP_WASM) console.warn(`  ${SHARP_NATIVE_HINT}`);
   }
 
   let count = 0;
