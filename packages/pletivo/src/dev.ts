@@ -1153,11 +1153,11 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       if (pathname.startsWith(HOISTED_URL_PATH) && pathname.endsWith(".js")) {
         const hash = pathname.slice(HOISTED_URL_PATH.length, -".js".length);
         const version = getDevVersion();
+        // The URL stays the same while the bundle changes with a source edit.
+        const headers = { "Content-Type": "application/javascript", "Cache-Control": "no-cache" };
         const cached = getHoistedBundleCache(hash, version);
         if (cached) {
-          return new Response(cached, {
-            headers: { "Content-Type": "application/javascript" },
-          });
+          return new Response(cached, { headers });
         }
         if (!getHoistedScriptByHash(hash)) {
           return new Response("Hoisted script not found", { status: 404 });
@@ -1167,9 +1167,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
         if (result.success && js) {
           const bytes = new Uint8Array(await js.arrayBuffer());
           setHoistedBundleCache(hash, version, bytes);
-          return new Response(bytes, {
-            headers: { "Content-Type": "application/javascript" },
-          });
+          return new Response(bytes, { headers });
         }
         const logs = result.logs.map((l) => String(l)).join("\n");
         return new Response(`Hoisted script bundle failed:\n${logs}`, { status: 500 });

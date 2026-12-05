@@ -204,6 +204,8 @@ export function getHoistedBundleCache(hash: string, version: number): Uint8Array
 
 /** `version` is the dev version read before the build started, so a change during it is not masked. */
 export function setHoistedBundleCache(hash: string, version: number, bytes: Uint8Array<ArrayBuffer>): void {
+  // Overlapping builds may finish out of order; an older one must not replace a newer entry.
+  if ((hoistedBundleCache.get(hash)?.version ?? -1) > version) return;
   hoistedBundleCache.set(hash, { version, bytes });
 }
 
