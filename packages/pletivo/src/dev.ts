@@ -1416,9 +1416,9 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       // before the client fetches /__styles.css.
       if (isScss) clearScss();
       // A morph applies only what the page HTML carries: new code of a client script,
-      // island or framework component would not run, so those reload. Known gap: data a
-      // client module imports (.json, .yaml) stays an html update and is not applied.
-      const isClientCode = /\.(js|jsx|ts|tsx|mjs|cjs|mts|cts|svelte|vue)$/i.test(filename);
+      // island or framework component would not run, so those reload. So does a data file,
+      // as a client module may import it; one only the server reads reloads too, still correct.
+      const isClientCode = /\.(js|jsx|ts|tsx|mjs|cjs|mts|cts|svelte|vue|json|jsonc|json5|yaml|yml|toml)$/i.test(filename);
       const hmrType = isCss ? "css" : isScss || isClientCode ? "reload" : "html";
       const clients = sockets.size + sseClients.size + pollWaiters.size;
       console.log(`  ${config.srcDir}/${filename} changed → ${hmrType} update (${clients} clients)`);
