@@ -100,8 +100,11 @@ export interface HoistedScriptEntry {
 }
 const hoistedScriptMap = new Map<string, HoistedScriptEntry>();
 const hoistedScriptByHash = new Map<string, HoistedScriptEntry>();
-/** Bun.build outputs cached by hash, populated by the dev route on first hit. */
-const hoistedBundleCache = new Map<string, Uint8Array<ArrayBuffer>>();
+/**
+ * Dev Bun.build outputs by hash, with the dev version they were built at. The hash covers only
+ * the script body, so an edit of a module it imports leaves the hash and must drop the bundle.
+ */
+const hoistedBundleCache = new Map<string, { version: number; bytes: Uint8Array<ArrayBuffer> }>();
 
 /** Specifier used as the Bun.build entrypoint for hoisted scripts. */
 const HOISTED_PREFIX = "pletivo:hoisted:";
@@ -193,12 +196,17 @@ export function clearHoistedScripts(): void {
   hoistedBundleCache.clear();
 }
 
-export function getHoistedBundleCache(hash: string): Uint8Array<ArrayBuffer> | undefined {
-  return hoistedBundleCache.get(hash);
+/** The bundle built at `version`; one built before a later source change is stale. */
+export function getHoistedBundleCache(hash: string, version: number): Uint8Array<ArrayBuffer> | undefined {
+  const entry = hoistedBundleCache.get(hash);
+  return entry?.version === version ? entry.bytes : undefined;
 }
 
-export function setHoistedBundleCache(hash: string, bytes: Uint8Array<ArrayBuffer>): void {
-  hoistedBundleCache.set(hash, bytes);
+/** `version` is the dev version read before the build started, so a change during it is not masked. */
+export function setHoistedBundleCache(hash: string, version: number, bytes: Uint8Array<ArrayBuffer>): void {
+  // Overlapping builds may finish out of order; an older one must not replace a newer entry.
+  if ((hoistedBundleCache.get(hash)?.version ?? -1) > version) return;
+  hoistedBundleCache.set(hash, { version, bytes });
 }
 
 /**
