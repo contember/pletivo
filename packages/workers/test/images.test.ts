@@ -278,6 +278,32 @@ import logo from "../assets/logo.png";
     );
   });
 
+  test("an imported SVG renders inline as a component and keeps its metadata", async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="16"><path d="M0 0h24v16H0z"/></svg>';
+    const html = await render(
+      new Map([
+        [
+          "src/pages/index.astro",
+          `---
+import { Image } from "astro:assets";
+import Logo from "../assets/logo.svg";
+---
+<a id="component"><Logo class="logo" height={32} /></a>
+<img id="metadata" src={Logo.src} width={Logo.width} data-format={Logo.format} />
+<Image id="image" src={Logo} alt="" />
+`,
+        ],
+        ["src/assets/logo.svg", svg],
+      ]),
+      new Map([["src/assets/logo.svg", new TextEncoder().encode(svg)]]),
+    );
+    const output = `/_astro/logo.${imageContentHash(new TextEncoder().encode(svg))}.svg`;
+    expect(html).toContain('<a id="component"><svg width="24" height="32" class="logo"><path d="M0 0h24v16H0z" /></svg></a>');
+    expect(html).toContain(`<img id="metadata" src="${output}" width="24" data-format="svg">`);
+    // `getImage()` takes the component as the image it also is.
+    expect(html).toContain(`<img src="${output}" width="24" height="16" loading="lazy" decoding="async" alt id="image">`);
+  });
+
   test("a project that never names astro:assets carries none of it", async () => {
     const html = await render(new Map([["src/pages/index.astro", "<p>hi</p>\n"]]), new Map());
     expect(html).toContain("<p>hi</p>");

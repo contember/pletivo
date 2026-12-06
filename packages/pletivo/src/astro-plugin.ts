@@ -37,6 +37,7 @@ import { materializeViteVirtualImports } from "./astro-host/vite-plugins";
 import { setScriptUrlResolver } from "@pletivo/runtime/script-registry";
 import type { ScopedStyleStrategy } from "@pletivo/core/astro-host/scoped-style";
 import { normalizeFilename, resolveCompressHTML } from "@pletivo/core/astro-host/compile-options";
+import { svgComponentModuleSource } from "@pletivo/core/svg-component";
 import { getHost } from "./astro-host/runner";
 import {
   clearAstroImportGraph,
@@ -691,6 +692,18 @@ export async function registerAstroPlugin(): Promise<void> {
           const probe = await probeAndRegisterImage(cleanPath);
           const src = imageUrlFor(cleanPath, probe.outputPath);
           const visible = { src, width: probe.width, height: probe.height, format: probe.format };
+          // An SVG is also a component rendering itself inline, as under Astro.
+          if (probe.format === "svg") {
+            return {
+              contents: svgComponentModuleSource({
+                runtimeSpecifier: shimPath,
+                meta: visible,
+                fsPath: cleanPath,
+                contents: await Bun.file(cleanPath).text(),
+              }),
+              loader: "js",
+            };
+          }
           return {
             contents: `
               const meta = ${JSON.stringify(visible)};

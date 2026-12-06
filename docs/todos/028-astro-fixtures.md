@@ -96,6 +96,10 @@ first showed it passing; it may also have needed earlier gaps.
 | 28–30 | An `.astro` import in a page script is an empty module; `glob()` takes a `file:` URL base; `astro:env` validated and typed | | 2 error → fail: astro-env, content-layer-rendering |
 | 31–32 | `Astro.currentLocale` read from the path; only the root redirects to the default locale | 4: i18n-routing-base, i18n-routing-dynamic, i18n-routing-prefix-always, redirects-i18n | |
 | 33–34 | `{true}` renders as `true`; `astro:config/client` and `astro:config/server` | astro-manifest | |
+| 35–36 | An imported `.svg` is a component rendering the file inline (Astro's `createSvgComponent`), on both hosts; an SVG's size from its `viewBox` as Astro's image-size reads it | | 2 error → fail: core-image-svg (5/5 pages equal; `serialize.json` differs only in the hashed file name), core-image-svg-optimized (needs `experimental.svgo`) |
+
+Gaps 35–36 were measured with `--only` on the three `core-image-svg*` fixtures; the
+totals above are from the last full run.
 
 ## What is left
 
@@ -105,7 +109,7 @@ have more than one gap, so closing one does not always make it pass.
 | area | fixtures | kind | what it needs |
 |---|---|---|---|
 | Framework renderers and island ids | 16: 0-css, alias, astro-slot-with-client, core-image-svg-in-island, entry-file-names, postcss, preact-component, slots-preact, slots-react, slots-solid, slots-svelte, slots-vue, special-chars-in-component-imports, svelte-component, vue-component, vue-jsx | feature, partly out of scope | Renderers pletivo does not target (Vue, Svelte, Solid, Preact through Astro's renderer), and island `uid`/`prefix` numbering, which depends on render order |
-| The image pipeline | 13: astro-assets, astro-assets-dir, core-image-base, core-image-data-url, core-image-fs-config, core-image-infersize, core-image-layout, core-image-remark-imgattr, core-image-svg, core-image-svg-optimized, core-image-unconventional-settings, markdown, passthrough-image-service | feature, [002](002-image-optimization.md) | Astro's file names and hashes, `srcset`, `layout`, SVG components, AVIF input, `inferRemoteSize`, images in Markdown |
+| The image pipeline | 13: astro-assets, astro-assets-dir, core-image-base, core-image-data-url, core-image-fs-config, core-image-infersize, core-image-layout, core-image-remark-imgattr, core-image-svg, core-image-svg-optimized, core-image-unconventional-settings, markdown, passthrough-image-service | feature, [002](002-image-optimization.md) | Astro's file names and hashes, `srcset`, `layout`, SVGO for SVG components (`experimental.svgo`), AVIF input, `inferRemoteSize`, images in Markdown |
 | Which CSS a page gets | 12: alias-tsconfig-baseurl-only, astro-client-only, astro-css-bundling, astro-partial-html, content, content-collections-base, css-double-bundle, css-import-as-inline, css-order-dynamic-import, css-order-import, hoisted-imports, page-level-styles | decision, [014](014-astro-css-cascade-order.md), [019](019-css-chunking.md) | pletivo ships every `src/**/*.css` to every page, unimported files too, and always inlines a page's `.astro` CSS. `@import` in a `<style>` is not inlined (no `preprocessStyle`) |
 | Middleware | 10: custom-404-loop-case-4, i18n-routing-manual, i18n-routing-manual-with-default-middleware, middleware-no-user-middleware, middleware-sequence-rewrite, middleware-ssg, redirects, reroute, rewrite-custom-404, rewrite-dynamic-routing | feature, no todo yet | pletivo does not run `src/middleware` in a static build |
 | `import.meta.glob` and `Astro.glob` | 8: alias-tsconfig, astro-global, astro-markdown-frontmatter-injection, astro-scripts, css-dangling-references, debug-component, glob-pages-css, static-build | decision, [016](016-workers-host-divergences.md) | the Workers host has the transform (`packages/workers/src/compile/import-meta-glob.ts`); the Bun host needs it too, either moved to core or forked |
@@ -191,9 +195,9 @@ table is in this file's history.
 | core-image-infersize | error |  |  | SyntaxError: Export named 'inferRemoteSize' not found in module 'astro:assets'. |
 | core-image-layout | fail | 6/6 | 0/6 | both/index.html: `<img src="/[asset]/penguin~1.webp" srcset="/[asset]/penguin~2.webp 640w, /[asset` vs `<img src="/[asset]/penguin.839a489d~1.webp" width="2316"… |
 | core-image-remark-imgattr | fail | 1/1 | 0/1 | index.html: `<img src="/[asset]/penguin2~1.webp" alt="alt" loading="eager" decoding="async" f` vs `<img src="../assets/penguin2.jpg" alt="alt" loading="eager" w… |
-| core-image-svg | error |  |  | error: pletivo cannot render <Plus>: it is an image import, which pletivo does not render as a component (Astro renders an imported SVG inline). Use <img src={P… |
+| core-image-svg | fail | 6/6 | 5/5 | serialize.json: `…"image":{"src":"/_astro/astro.B3G2cLWs.svg","width":85,"height":107,"format":"s` vs `…"image":{"src":"/_astro/astro.a54ccd92.svg","width":85,"… |
 | core-image-svg-in-island | fail | 1/1 | 0/1 | index.html: `<astro-island uid="EdJE2" prefix="r1" component-url="/[bundle]/1.js" component-e` vs `<astro-island uid="fU7So" prefix="r1" component-url="/[bundle… |
-| core-image-svg-optimized | error |  |  | error: pletivo cannot render <TestIcon>: it is an image import, which pletivo does not render as a component (Astro renders an imported SVG inline). Use <img sr… |
+| core-image-svg-optimized | fail | 1/1 | 0/1 | optimized/index.html: `<svg width="24" height="24">` vs `<svg width="24" height="24" viewBox="0 0 24 24">` |
 | core-image-unconventional-settings | error |  |  | error: Unsupported image format: <work>/fixtures/core-image-unconventional-settings/src/assets/light_walrus.avif |
 | csp | error |  |  | TypeError: undefined is not an object (evaluating 'Astro.csp.insertScriptResource') |
 | csp-fonts | error |  |  | SyntaxError: Export named 'Font' not found in module 'astro:assets'. |

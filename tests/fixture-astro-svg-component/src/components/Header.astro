@@ -1,0 +1,9 @@
+---
+import Logo from "../assets/logo.svg";
+---
+<header>
+	<a id="plain" href="/"><Logo /></a>
+	<a id="props" href="/"><Logo class="logo" width={48} aria-hidden="true" style={{ color: "red" }} /></a>
+	<a id="not-special" href="/"><Logo size={32} title="Home" /></a>
+	<img id="metadata" src={Logo.src} width={Logo.width} height={Logo.height} alt="" />
+</header>

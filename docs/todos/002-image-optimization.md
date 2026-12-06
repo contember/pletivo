@@ -7,7 +7,7 @@
 
 1. **`astro:assets` virtual module** — exports `getImage()`, `imageConfig`, `Image`, `Picture`. Makes Astro's built-in `<Image>` and `<Picture>` components work when Astro is installed.
 
-2. **ESM image import handler** — Bun plugin intercepts `.png`, `.jpg`, `.jpeg`, `.webp`, `.avif`, `.gif`, `.tiff`, `.svg` imports. Returns `ImageMetadata` with `{ src, width, height, format }` and non-enumerable `fsPath`. Pure JS dimension reader (no native deps) handles PNG, JPEG, GIF, WebP, SVG headers.
+2. **ESM image import handler** — Bun plugin intercepts `.png`, `.jpg`, `.jpeg`, `.webp`, `.avif`, `.gif`, `.tiff`, `.svg` imports. Returns `ImageMetadata` with `{ src, width, height, format }` and non-enumerable `fsPath`; an `.svg` returns a component carrying the same fields that renders the file inline, as Astro's `createSvgComponent` (`@pletivo/core/svg-component`). Pure JS dimension reader (no native deps) handles PNG, JPEG, GIF, WebP, SVG headers.
 
 3. **`getImage()` implementation** — resolves async src, computes dimensions from metadata + aspect ratio, determines output format (default: webp, SVG stays SVG), generates deterministic hashed output path, registers transforms for build-time processing. Returns `{ src, srcSet, attributes }`.
 
