@@ -285,17 +285,54 @@ export function readImageDimensions(
     bytes.slice(0, Math.min(256, bytes.length)),
   );
   if (head.includes("<svg") || head.trimStart().startsWith("<?xml")) {
-    // Try to extract width/height from the <svg> tag
-    const wMatch = head.match(/\bwidth="(\d+)/);
-    const hMatch = head.match(/\bheight="(\d+)/);
-    return {
-      width: wMatch ? parseInt(wMatch[1], 10) : 0,
-      height: hMatch ? parseInt(hMatch[1], 10) : 0,
-      format: "svg",
-    };
+    return { ...svgDimensions(new TextDecoder().decode(bytes)), format: "svg" };
   }
 
   throw new Error(`Unsupported image format: ${label}`);
+}
+
+// The SVG reader of image-size, which Astro vendors (astro/src/assets/utils/vendor/image-size/types/svg.ts).
+const SVG_ROOT = /<svg\s([^>"']|"[^"]*"|'[^']*')*>/;
+const SVG_WIDTH = /\swidth=(['"])([^%]+?)\1/;
+const SVG_HEIGHT = /\sheight=(['"])([^%]+?)\1/;
+const SVG_VIEWBOX = /\sviewBox=(['"])(.+?)\1/i;
+const SVG_UNITS: Record<string, number> = {
+  in: 96,
+  cm: 96 / 2.54,
+  em: 16,
+  ex: 8,
+  m: (96 / 2.54) * 100,
+  mm: 96 / 2.54 / 10,
+  pc: 96 / 72 / 12,
+  pt: 96 / 72,
+  px: 1,
+};
+const SVG_LENGTH = new RegExp(`^([0-9.]+(?:e\\d+)?)(${Object.keys(SVG_UNITS).join("|")})?$`);
+
+function svgLength(value: string | undefined): number {
+  const match = value === undefined ? null : SVG_LENGTH.exec(value);
+  if (!match) return 0;
+  return Math.round(Number(match[1]) * (match[2] === undefined ? 1 : SVG_UNITS[match[2]]));
+}
+
+/**
+ * The root `<svg>`'s `width` and `height`; one of them, or both, from its `viewBox`.
+ * 0 where the file gives neither, where image-size throws: such an SVG stays importable.
+ */
+function svgDimensions(text: string): { width: number; height: number } {
+  const root = SVG_ROOT.exec(text)?.[0];
+  if (root === undefined) return { width: 0, height: 0 };
+  const width = svgLength(SVG_WIDTH.exec(root)?.[2]);
+  const height = svgLength(SVG_HEIGHT.exec(root)?.[2]);
+  if (width && height) return { width, height };
+  const viewBox = SVG_VIEWBOX.exec(root)?.[2].split(" ");
+  if (viewBox === undefined) return { width, height };
+  const boxWidth = svgLength(viewBox[2]);
+  const boxHeight = svgLength(viewBox[3]);
+  const ratio = boxWidth / boxHeight;
+  if (width) return { width, height: Math.floor(width / ratio) };
+  if (height) return { width: Math.floor(height * ratio), height };
+  return { width: boxWidth, height: boxHeight };
 }
 
 // ── getImage() ─────────────────────────────────────────────────────────
@@ -304,9 +341,10 @@ function computeHash(...parts: (string | number | undefined)[]): string {
   return md5Hex(parts.map(String).join("|")).slice(0, 8);
 }
 
+/** An imported image; an SVG import is a component function carrying the same fields. */
 function isImageMetadata(src: unknown): src is ImageMetadata {
   return (
-    typeof src === "object" &&
+    (typeof src === "object" || typeof src === "function") &&
     src !== null &&
     "src" in src &&
     "width" in src &&

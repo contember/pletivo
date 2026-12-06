@@ -16,6 +16,7 @@ import {
   processImages,
 } from "../../packages/pletivo/src/image";
 import { setBase } from "@pletivo/runtime/base";
+import { readImageDimensions as readCoreImageDimensions } from "@pletivo/core/image";
 
 const fixtureRoot = path.join(import.meta.dir, "../fixture-image");
 const distDir = path.join(fixtureRoot, "dist");
@@ -37,6 +38,20 @@ describe("image dimension reader", () => {
     expect(dims.width).toBe(4);
     expect(dims.height).toBe(4);
     expect(dims.format).toBe("png");
+  });
+
+  // What Astro's vendored image-size reports for the same root element.
+  test.each([
+    ['<svg width="24" height="16">', { width: 24, height: 16 }],
+    ['<svg viewBox="0 0 85 107">', { width: 85, height: 107 }],
+    ['<svg width="170" viewBox="0 0 85 107">', { width: 170, height: 214 }],
+    ['<svg height="50" viewBox="0 0 100 50">', { width: 100, height: 50 }],
+    ['<svg width="1in" height="2cm">', { width: 96, height: 76 }],
+    ['<svg width="100%" height="100%" viewBox="0 0 30 20">', { width: 30, height: 20 }],
+    ["<svg>", { width: 0, height: 0 }],
+  ])("reads SVG dimensions from %s", (root, size) => {
+    const svg = new TextEncoder().encode(`<?xml version="1.0"?>\n${root}<path d="M0 0"/></svg>`);
+    expect(readCoreImageDimensions(svg, "test.svg")).toEqual({ ...size, format: "svg" });
   });
 });
 
