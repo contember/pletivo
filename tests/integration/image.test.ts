@@ -1,6 +1,7 @@
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import path from "path";
 import fs from "fs/promises";
+import os from "os";
 import { build } from "../../packages/pletivo/src/build";
 import {
   resolveImageServiceConfig,
@@ -14,6 +15,8 @@ import {
   clearTransforms,
   getTransforms,
   processImages,
+  probeAndRegisterImage,
+  forgetImageProbe,
 } from "../../packages/pletivo/src/image";
 import { setBase } from "@pletivo/runtime/base";
 import { readImageDimensions as readCoreImageDimensions } from "@pletivo/core/image";
@@ -48,10 +51,38 @@ describe("image dimension reader", () => {
     ['<svg height="50" viewBox="0 0 100 50">', { width: 100, height: 50 }],
     ['<svg width="1in" height="2cm">', { width: 96, height: 76 }],
     ['<svg width="100%" height="100%" viewBox="0 0 30 20">', { width: 30, height: 20 }],
-    ["<svg>", { width: 0, height: 0 }],
   ])("reads SVG dimensions from %s", (root, size) => {
     const svg = new TextEncoder().encode(`<?xml version="1.0"?>\n${root}<path d="M0 0"/></svg>`);
     expect(readCoreImageDimensions(svg, "test.svg")).toEqual({ ...size, format: "svg" });
+  });
+
+  // Where image-size throws and Astro fails the import, pletivo reads 0 and keeps the SVG importable.
+  test.each([
+    ["<svg>", { width: 0, height: 0 }],
+    ['<svg width="10" viewBox="0 0 0 0">', { width: 10, height: 0 }],
+  ])("reads what it can of %s", (root, size) => {
+    const svg = new TextEncoder().encode(`${root}</svg>`);
+    expect(readCoreImageDimensions(svg, "test.svg")).toEqual({ ...size, format: "svg" });
+  });
+
+  test("finds the root element after a long leading comment", () => {
+    const svg = new TextEncoder().encode(`<!-- ${"license ".repeat(40)}-->\n<svg width="8" height="4"></svg>`);
+    expect(readCoreImageDimensions(svg, "test.svg")).toEqual({ width: 8, height: 4, format: "svg" });
+  });
+
+  test("an image edited in dev is probed again once forgotten", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "pletivo-probe-"));
+    const file = path.join(dir, "icon.svg");
+    try {
+      await Bun.write(file, '<svg width="10" height="20"></svg>');
+      expect((await probeAndRegisterImage(file)).width).toBe(10);
+      await Bun.write(file, '<svg width="30" height="20"></svg>');
+      expect((await probeAndRegisterImage(file)).width).toBe(10);
+      forgetImageProbe(file);
+      expect((await probeAndRegisterImage(file)).width).toBe(30);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 });
 

@@ -280,9 +280,9 @@ export function readImageDimensions(
     return { width: 0, height: 0, format: "webp" };
   }
 
-  // SVG: no intrinsic pixel dimensions from headers
+  // SVG: an `<svg` within the first kilobyte, where image-size looks for one.
   const head = new TextDecoder().decode(
-    bytes.slice(0, Math.min(256, bytes.length)),
+    bytes.slice(0, Math.min(1000, bytes.length)),
   );
   if (head.includes("<svg") || head.trimStart().startsWith("<?xml")) {
     return { ...svgDimensions(new TextDecoder().decode(bytes)), format: "svg" };
@@ -317,7 +317,8 @@ function svgLength(value: string | undefined): number {
 
 /**
  * The root `<svg>`'s `width` and `height`; one of them, or both, from its `viewBox`.
- * 0 where the file gives neither, where image-size throws: such an SVG stays importable.
+ * 0 where the file gives neither, where image-size throws and Astro fails the import:
+ * pletivo keeps such an SVG importable.
  */
 function svgDimensions(text: string): { width: number; height: number } {
   const root = SVG_ROOT.exec(text)?.[0];
@@ -329,6 +330,8 @@ function svgDimensions(text: string): { width: number; height: number } {
   if (viewBox === undefined) return { width, height };
   const boxWidth = svgLength(viewBox[2]);
   const boxHeight = svgLength(viewBox[3]);
+  // A zero-sized viewBox has no ratio; image-size answers NaN or Infinity there.
+  if (!boxWidth || !boxHeight) return { width, height };
   const ratio = boxWidth / boxHeight;
   if (width) return { width, height: Math.floor(width / ratio) };
   if (height) return { width: Math.floor(height * ratio), height };
