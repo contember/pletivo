@@ -11,11 +11,13 @@ import {
 import type { TailwindModuleRef } from "@pletivo/core/css-imports";
 import { imageOutputPath } from "@pletivo/core/image";
 import { md5Hex } from "@pletivo/core/md5";
+import { SVG_WITHOUT_ROOT, svgComponentModuleSource } from "@pletivo/core/svg-component";
+import type { SvgImageMetadata } from "@pletivo/runtime/svg-component";
 import { FRAMEWORK_RENDERERS_UNSUPPORTED, frameworkOfFile } from "@pletivo/runtime/framework-components";
 import { projectModuleId, type ArtifactResolver } from "../artifact.ts";
 import type { ProjectAssetInfo, ProjectAssetsView } from "../asset-port.ts";
 import { ASSETS_DIR } from "../astro-assets.ts";
-import { CONTENT_MODULE_NAME, I18N_MODULE_NAME, IMAGE_MODULE_NAME } from "../generated/runtime-modules.ts";
+import { CONTENT_MODULE_NAME, I18N_MODULE_NAME, IMAGE_MODULE_NAME, RUNTIME_MODULE_NAME } from "../generated/runtime-modules.ts";
 import { HOST_ALIASES } from "../host-aliases.ts";
 import { resolveSpecifier } from "../rewrite-imports.ts";
 import {
@@ -222,7 +224,7 @@ export class ImportResolver {
     }
 
     // Before project modules: an SVG is also a text file, yet importing one without a
-    // query means its metadata, as with any image.
+    // query means its metadata, as with any image, on a component rendering it inline.
     if (isImageSource(resolved)) {
       const info = await this.#readAssetInfo(resolved);
       if (info === null) {
@@ -233,7 +235,12 @@ export class ImportResolver {
           "the image metadata is missing or unreadable",
         );
       }
-      const code = imageModule(resolved, info);
+      const svgSource = info.format === "svg" ? this.#walk.readProjectFile(resolved) : null;
+      if (svgSource === undefined) {
+        throw unresolvedImport(importer, rawSpecifier, "image-metadata-unavailable", "the SVG source is missing");
+      }
+      const code = svgSource === null ? imageModule(resolved, info) : svgComponentModule(resolved, info, svgSource);
+      if (code === null) throw unresolvedImport(importer, rawSpecifier, "image-metadata-unavailable", SVG_WITHOUT_ROOT);
       this.#walk.usesImages = true;
       return moduleResolution(this.#walk.generatedModule(`generated:image:${projectModuleId(resolved)}`, code));
     }
@@ -359,19 +366,33 @@ function isImageSource(file: string): boolean {
   return IMAGE_SOURCE_EXTENSIONS.has(extensionOf(file));
 }
 
-/**
- * One image's module, as the Bun host's loader emits it. `fsPath` is the file-map key
- * `getImage()` checks for; non-enumerable so `JSON.stringify` does not leak it.
- */
-function imageModule(file: string, info: ProjectAssetInfo): string {
-  const visible = {
+/** The metadata an image module exposes; the Bun host's loader computes the same. */
+function imageMetadata(file: string, info: ProjectAssetInfo): SvgImageMetadata {
+  return {
     src: `/${imageOutputPath(file, info.hash)}`,
     width: info.width,
     height: info.height,
     format: info.format,
   };
+}
+
+/** An imported SVG: a component rendering itself inline, as the Bun host's loader emits it. */
+function svgComponentModule(file: string, info: ProjectAssetInfo, contents: string): string | null {
+  return svgComponentModuleSource({
+    runtimeSpecifier: `./${RUNTIME_MODULE_NAME}`,
+    meta: imageMetadata(file, info),
+    fsPath: file,
+    contents,
+  });
+}
+
+/**
+ * One image's module, as the Bun host's loader emits it. `fsPath` is the file-map key
+ * `getImage()` checks for; non-enumerable so `JSON.stringify` does not leak it.
+ */
+function imageModule(file: string, info: ProjectAssetInfo): string {
   return (
-    `const meta = ${JSON.stringify(visible)};\n` +
+    `const meta = ${JSON.stringify(imageMetadata(file, info))};\n` +
     `Object.defineProperty(meta, "fsPath", { value: ${JSON.stringify(file)}, enumerable: false });\n` +
     "export default meta;\n"
   );

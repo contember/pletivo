@@ -89,7 +89,7 @@ const defaultFallbackFormat = 'png';
 // For those, we'll use the original format as the fallback instead.
 const specialFormatsFallback = ['gif', 'svg', 'jpg', 'jpeg'];
 
-const isESMImportedImage = (src) => typeof src === 'object';
+const isESMImportedImage = (src) => typeof src === 'object' || (typeof src === 'function' && 'src' in src);
 const resolveSrc = async (src) =>
 	typeof src === 'object' && src !== null && 'then' in src ? ((await src).default ?? (await src)) : src;
 

@@ -80,8 +80,8 @@ export function unrenderableComponent(name: string | undefined, component: unkno
   }
   if (isImageImport(component)) {
     return new Error(
-      `pletivo cannot render ${label}: it is an image import, which pletivo does not render as a component ` +
-        `(Astro renders an imported SVG inline). Use <img src={${name ?? "image"}.src}> instead.`,
+      `pletivo cannot render ${label}: it is an image import, and only an imported SVG renders as a component, ` +
+        `as in Astro. Use <img src={${name ?? "image"}.src}> instead.`,
     );
   }
   return new Error(

@@ -54,6 +54,11 @@ export function setImageMode(mode: "dev" | "build"): void {
   probeInflight.clear();
 }
 
+/** Drop one file's probe, so the next import of it reads the file's new bytes. Dev calls it on a change. */
+export function forgetImageProbe(fsPath: string): void {
+  probeCache.delete(fsPath);
+}
+
 /**
  * Build the URL for an image given its on-disk path and the hashed
  * output path under `_astro/`. In dev mode we point at the dev server's

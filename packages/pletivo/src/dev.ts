@@ -43,7 +43,7 @@ import { describeConfigChange, isSupervisedChild, RESTART_EXIT_CODE } from "./de
 import { resolveI18nConfig } from "@pletivo/core/i18n/config";
 import { computeCurrentLocale, parsePreferredLocales } from "@pletivo/core/i18n/helpers";
 import { setI18nRuntimeState } from "@pletivo/core/i18n/virtual-module";
-import { setImageMode, setSharpResolveBase } from "./image";
+import { forgetImageProbe, setImageMode, setSharpResolveBase } from "./image";
 import { setUrlAssetMode } from "./url-asset";
 import { setBase, withBase, stripBase } from "@pletivo/runtime/base";
 import {
@@ -1415,6 +1415,8 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       // Serve as a full reload so the page re-renders and re-imports scss
       // before the client fetches /__styles.css.
       if (isScss) clearScss();
+      // An edited image keeps its URL and size from the last probe otherwise.
+      forgetImageProbe(path.join(srcDir, filename));
       // A morph applies only what the page HTML carries: new code of a client script,
       // island or framework component would not run, so those reload. So does a data file,
       // as a client module may import it; one only the server reads reloads too, still correct.

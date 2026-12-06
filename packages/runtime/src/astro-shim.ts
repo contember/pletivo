@@ -16,6 +16,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { HtmlString, createHtml, isHtmlString, type RawHtml } from "./html-string";
 import { withBase } from "./base";
 import { resolveScriptUrl } from "./script-registry";
+import type { SvgComponentProps, SvgImageMetadata } from "./svg-component";
 import { assertElementName, assertNotForeignElement, unrenderableComponent } from "./framework-components";
 import { bindPageResult, bindRenderValue, renderFrameworkComponent } from "./astro-islands";
 import { isNativeComponent, markNativeComponent } from "./astro-islands/native";
@@ -621,6 +622,30 @@ export function createComponent(
   (wrapped as AstroComponentFactory).isAstroComponentFactory = true;
   (wrapped as AstroComponentFactory).moduleId = moduleId;
   return wrapped as AstroComponentFactory;
+}
+
+// ── SVG components ──────────────────────────────────────────────────
+
+/** Required for `image/svg+xml`, irrelevant inline in `text/html`; Astro drops them. */
+const SVG_ATTRIBUTES_TO_DROP = ["xmlns", "xmlns:xlink", "version"];
+
+/**
+ * An imported SVG: a component rendering the file inline, its attributes overridden
+ * by the props it is given, that also carries the image metadata (`.src`, `.width`, …).
+ * `fsPath` stays non-enumerable, as on any image import, for `getImage()`.
+ */
+export function createSvgComponent(
+  { meta, attributes, children }: SvgComponentProps,
+  fsPath: string,
+): AstroComponentFactory & SvgImageMetadata {
+  const Component = createComponent((_result, props) => {
+    const merged: Record<string, unknown> = { ...attributes, ...props };
+    for (const name of SVG_ATTRIBUTES_TO_DROP) delete merged[name];
+    return createHtml(`<svg${spreadAttributes(merged).__html}>${children}</svg>`);
+  });
+  Object.defineProperty(Component, "toJSON", { value: () => meta, enumerable: false });
+  Object.defineProperty(Component, "fsPath", { value: fsPath, enumerable: false });
+  return Object.assign(Component, meta);
 }
 
 /** No-op at runtime; exists so generated modules can do `const $$Astro = $$createAstro();` */

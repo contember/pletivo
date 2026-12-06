@@ -89,11 +89,11 @@ describe("another framework's element reaching pletivo's renderer", () => {
     );
   });
 
-  test("says an image import is not a component, and what to write instead", async () => {
-    const logo = { src: "/_astro/logo.1a2b.svg", width: 24, height: 24, format: "svg" };
-    await expect(renderAstroPage(astroPageRendering(logo), {})).rejects.toThrow(
-      "pletivo cannot render <Counter>: it is an image import, which pletivo does not render as a component " +
-        "(Astro renders an imported SVG inline). Use <img src={Counter.src}> instead.",
+  test("says a raster image import is not a component, and what to write instead", async () => {
+    const photo = { src: "/_astro/photo.1a2b.png", width: 24, height: 24, format: "png" };
+    await expect(renderAstroPage(astroPageRendering(photo), {})).rejects.toThrow(
+      "pletivo cannot render <Counter>: it is an image import, and only an imported SVG renders as a component, " +
+        "as in Astro. Use <img src={Counter.src}> instead.",
     );
   });
 
