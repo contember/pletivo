@@ -11,7 +11,7 @@ import {
 import type { TailwindModuleRef } from "@pletivo/core/css-imports";
 import { imageOutputPath } from "@pletivo/core/image";
 import { md5Hex } from "@pletivo/core/md5";
-import { svgComponentModuleSource } from "@pletivo/core/svg-component";
+import { SVG_WITHOUT_ROOT, svgComponentModuleSource } from "@pletivo/core/svg-component";
 import type { SvgImageMetadata } from "@pletivo/runtime/svg-component";
 import { FRAMEWORK_RENDERERS_UNSUPPORTED, frameworkOfFile } from "@pletivo/runtime/framework-components";
 import { projectModuleId, type ArtifactResolver } from "../artifact.ts";
@@ -240,6 +240,7 @@ export class ImportResolver {
         throw unresolvedImport(importer, rawSpecifier, "image-metadata-unavailable", "the SVG source is missing");
       }
       const code = svgSource === null ? imageModule(resolved, info) : svgComponentModule(resolved, info, svgSource);
+      if (code === null) throw unresolvedImport(importer, rawSpecifier, "image-metadata-unavailable", SVG_WITHOUT_ROOT);
       this.#walk.usesImages = true;
       return moduleResolution(this.#walk.generatedModule(`generated:image:${projectModuleId(resolved)}`, code));
     }
@@ -376,7 +377,7 @@ function imageMetadata(file: string, info: ProjectAssetInfo): SvgImageMetadata {
 }
 
 /** An imported SVG: a component rendering itself inline, as the Bun host's loader emits it. */
-function svgComponentModule(file: string, info: ProjectAssetInfo, contents: string): string {
+function svgComponentModule(file: string, info: ProjectAssetInfo, contents: string): string | null {
   return svgComponentModuleSource({
     runtimeSpecifier: `./${RUNTIME_MODULE_NAME}`,
     meta: imageMetadata(file, info),

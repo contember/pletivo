@@ -9,6 +9,7 @@ import {
   type ProjectAssets,
 } from "../src/content-files.ts";
 import { serveImage, withoutCdnCgi } from "../src/images.ts";
+import { UnresolvedImportError } from "../src/compile-project.ts";
 import { renderPage } from "../src/render.ts";
 import { astroWasmModule } from "./astro-wasm.ts";
 import { FileLoader } from "./file-loader.ts";
@@ -302,6 +303,17 @@ import Logo from "../assets/logo.svg";
     expect(html).toContain(`<img id="metadata" src="${output}" width="24" data-format="svg">`);
     // `getImage()` takes the component as the image it also is.
     expect(html).toContain(`<img src="${output}" width="24" height="16" loading="lazy" decoding="async" alt id="image">`);
+  });
+
+  test("an SVG without an <svg> element is an unresolved import, as Astro refuses it", async () => {
+    const notSvg = "<?xml version=\"1.0\"?><html></html>";
+    const files = new Map([
+      ["src/pages/index.astro", `---\nimport Logo from "../assets/logo.svg";\n---\n<Logo />\n`],
+      ["src/assets/logo.svg", notSvg],
+    ]);
+    const rendering = render(files, new Map([["src/assets/logo.svg", new TextEncoder().encode(notSvg)]]));
+    await expect(rendering).rejects.toBeInstanceOf(UnresolvedImportError);
+    await expect(rendering).rejects.toThrow("SVG file does not contain an <svg> element");
   });
 
   test("a project that never names astro:assets carries none of it", async () => {
