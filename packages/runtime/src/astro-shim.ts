@@ -19,7 +19,7 @@ import { resolveScriptUrl } from "./script-registry";
 import type { SvgComponentProps, SvgImageMetadata } from "./svg-component";
 import { assertElementName, assertNotForeignElement, unrenderableComponent } from "./framework-components";
 import { bindPageResult, bindRenderValue, renderFrameworkComponent } from "./astro-islands";
-import { normalizeProps } from "./astro-islands/hydration";
+import { clsx, normalizeProps } from "./astro-islands/hydration";
 import { isNativeComponent, markNativeComponent } from "./astro-islands/native";
 import {
   getSlotArgs,
@@ -738,24 +738,6 @@ export async function renderComponent(
   throw unrenderableComponent(displayName, Component);
 }
 
-function normalizeClassList(value: unknown): string {
-  if (value == null || value === false) return "";
-  if (typeof value === "string") return value;
-  if (Array.isArray(value)) {
-    return value
-      .map(normalizeClassList)
-      .filter(Boolean)
-      .join(" ");
-  }
-  if (typeof value === "object") {
-    return Object.entries(value as Record<string, unknown>)
-      .filter(([, v]) => Boolean(v))
-      .map(([k]) => k)
-      .join(" ");
-  }
-  return String(value);
-}
-
 // ── Slot rendering ──────────────────────────────────────────────────
 
 export async function renderSlot(
@@ -847,9 +829,9 @@ export function addAttribute(value: unknown, key: string, shouldEscape = true, t
     return createHtml("");
   }
   if (key === "class:list") {
-    const cls = normalizeClassList(value);
+    const cls = toAttributeString(clsx(value), shouldEscape);
     if (!cls) return createHtml("");
-    return createHtml(` class="${toAttributeString(cls, shouldEscape)}"`);
+    return createHtml(` class="${cls}"`);
   }
   // An HtmlString (e.g. from defineStyleVars) is written as its text, like any other value.
   if (key === "style" && !isHtmlString(value)) {
