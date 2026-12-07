@@ -19,6 +19,7 @@ import { resolveScriptUrl } from "./script-registry";
 import type { SvgComponentProps, SvgImageMetadata } from "./svg-component";
 import { assertElementName, assertNotForeignElement, unrenderableComponent } from "./framework-components";
 import { bindPageResult, bindRenderValue, renderFrameworkComponent } from "./astro-islands";
+import { normalizeProps } from "./astro-islands/hydration";
 import { isNativeComponent, markNativeComponent } from "./astro-islands/native";
 import {
   getSlotArgs,
@@ -670,17 +671,8 @@ export async function renderComponent(
   // Astro awaits a component given as a promise, e.g. `import("./G.astro").then((m) => m.default)`.
   if (Component instanceof Promise) Component = await Component;
 
-  // Strip out internal-only keys
-  const cleanProps: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(props || {})) {
-    if (k === "class:list") {
-      // Astro class:list → class (omit if empty to avoid class="")
-      const cls = normalizeClassList(v);
-      if (cls) cleanProps["class"] = cls;
-    } else {
-      cleanProps[k] = v;
-    }
-  }
+  // As Astro: `class:list` merges into `class`, which moves to the end unless `class` was passed.
+  const cleanProps = normalizeProps(props || {});
 
   // Astro component (wrapped with createComponent)
   if (
