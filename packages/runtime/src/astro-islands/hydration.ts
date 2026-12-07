@@ -73,7 +73,7 @@ function classValue(mix: unknown): string {
   return out;
 }
 
-function clsx(...values: unknown[]): string {
+export function clsx(...values: unknown[]): string {
   let out = "";
   for (const value of values) {
     const part = value ? classValue(value) : "";

@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { addAttribute, defineStyleVars, spreadAttributes } from "../../packages/runtime/src/astro-shim";
+import {
+  addAttribute,
+  createComponent,
+  defineStyleVars,
+  renderAstroPage,
+  renderComponent,
+  spreadAttributes,
+} from "../../packages/runtime/src/astro-shim";
+import { createHtml } from "../../packages/runtime/src/html-string";
 
 const attr = (value: unknown, key: string, tagName?: string) => addAttribute(value, key, true, tagName).__html;
 
@@ -45,6 +53,25 @@ describe("addAttribute, as Astro renders attributes", () => {
     expect(attr("a b", "className")).toBe(' class="a b"');
     expect(attr(["a", { b: true, c: false }, null], "class:list")).toBe(' class="a b"');
     expect(attr([false, null], "class:list")).toBe("");
+  });
+
+  test("class:list drops what clsx drops, as Astro does", () => {
+    expect(attr([0, "a", true], "class:list")).toBe(' class="a"');
+    expect(attr([1, "a"], "class:list")).toBe(' class="1 a"');
+  });
+
+  test("a function component gets class from class:list after its other props", async () => {
+    let received: Record<string, unknown> = {};
+    const Component = (props: Record<string, unknown>) => {
+      received = props;
+      return createHtml("");
+    };
+    const page = createComponent(async (result) => {
+      await renderComponent(result, "Component", Component, { "class:list": ["a", { b: true }], id: "x" }, {});
+      return createHtml("");
+    }, "page");
+    await renderAstroPage(page, {});
+    expect(Object.entries(received)).toEqual([["id", "x"], ["class", "a b"]]);
   });
 
   test("escapes & and \" as Astro does, but keeps an http URL's query", () => {

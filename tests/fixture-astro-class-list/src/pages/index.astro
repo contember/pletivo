@@ -1,0 +1,19 @@
+---
+import Box from "../components/Box.astro";
+import Dot from "../assets/dot.svg";
+const Tag = "p";
+const active = true;
+---
+<html>
+<head><title>class:list</title></head>
+<body>
+	<Box id="list-first" class:list={["a", { b: active, c: false }]} data-x="1" aria-hidden="true">list first</Box>
+	<Box id="list-middle" data-x="1" class:list={["a", "b"]} title="t">list middle</Box>
+	<Box id="list-and-class" class="base" data-x="1" class:list={["a", { b: active }]} title="t">list and class</Box>
+	<Box id="list-before-class" class:list={["a"]} data-x="1" class="base">list before class</Box>
+	<Box id="list-empty" class:list={[false, null, ""]} data-x="1">list empty</Box>
+	<Tag id="string-tag" class:list={["a", "b"]} data-x="1">string tag</Tag>
+	<span id="svg"><Dot class:list={["icon", { on: active }]} aria-hidden="true" /></span>
+	<span id="element" class:list={["a", "b"]} data-x="1">element</span>
+</body>
+</html>

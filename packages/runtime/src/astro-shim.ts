@@ -19,6 +19,7 @@ import { resolveScriptUrl } from "./script-registry";
 import type { SvgComponentProps, SvgImageMetadata } from "./svg-component";
 import { assertElementName, assertNotForeignElement, unrenderableComponent } from "./framework-components";
 import { bindPageResult, bindRenderValue, renderFrameworkComponent } from "./astro-islands";
+import { clsx, normalizeProps } from "./astro-islands/hydration";
 import { isNativeComponent, markNativeComponent } from "./astro-islands/native";
 import {
   getSlotArgs,
@@ -670,17 +671,8 @@ export async function renderComponent(
   // Astro awaits a component given as a promise, e.g. `import("./G.astro").then((m) => m.default)`.
   if (Component instanceof Promise) Component = await Component;
 
-  // Strip out internal-only keys
-  const cleanProps: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(props || {})) {
-    if (k === "class:list") {
-      // Astro class:list → class (omit if empty to avoid class="")
-      const cls = normalizeClassList(v);
-      if (cls) cleanProps["class"] = cls;
-    } else {
-      cleanProps[k] = v;
-    }
-  }
+  // As Astro: `class:list` merges into `class`, which moves to the end unless `class` was passed.
+  const cleanProps = normalizeProps(props || {});
 
   // Astro component (wrapped with createComponent)
   if (
@@ -744,24 +736,6 @@ export async function renderComponent(
   }
 
   throw unrenderableComponent(displayName, Component);
-}
-
-function normalizeClassList(value: unknown): string {
-  if (value == null || value === false) return "";
-  if (typeof value === "string") return value;
-  if (Array.isArray(value)) {
-    return value
-      .map(normalizeClassList)
-      .filter(Boolean)
-      .join(" ");
-  }
-  if (typeof value === "object") {
-    return Object.entries(value as Record<string, unknown>)
-      .filter(([, v]) => Boolean(v))
-      .map(([k]) => k)
-      .join(" ");
-  }
-  return String(value);
 }
 
 // ── Slot rendering ──────────────────────────────────────────────────
@@ -855,9 +829,9 @@ export function addAttribute(value: unknown, key: string, shouldEscape = true, t
     return createHtml("");
   }
   if (key === "class:list") {
-    const cls = normalizeClassList(value);
+    const cls = toAttributeString(clsx(value), shouldEscape);
     if (!cls) return createHtml("");
-    return createHtml(` class="${toAttributeString(cls, shouldEscape)}"`);
+    return createHtml(` class="${cls}"`);
   }
   // An HtmlString (e.g. from defineStyleVars) is written as its text, like any other value.
   if (key === "style" && !isHtmlString(value)) {
