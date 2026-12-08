@@ -29,7 +29,7 @@ export interface GlobbedSource {
   bases: string[];
 }
 
-const MENTION = /\bimport\s*\.\s*meta\s*\.\s*glob\b|\bAstro2?\s*\.\s*glob\s*\(/;
+const MENTION = /\bimport\s*\.\s*meta\s*\.\s*glob\b|\bAstro2?\s*\.\s*glob\b/;
 
 /** Where the loaders' globs resolve; the working directory until a build or dev server sets it. */
 let loaderProjectRoot: string | null = null;
@@ -56,17 +56,23 @@ export function expandGlobs(
   astro: boolean,
 ): GlobbedSource | null {
   if (!MENTION.test(code)) return null;
-  const importer = projectPath(projectRoot, file);
+  // Errors name the file as the user sees it; only a real call needs it inside the project.
+  const label = isInside(projectRoot, file) ? projectPath(projectRoot, file) : file;
   let source = code;
   if (astro) {
     const astroCalls = codeOccurrences(source, ASTRO_GLOB_PATTERN, loader);
     if (astroCalls === null) return null;
-    source = rewriteAstroGlobs(source, importer, astroCalls.map((match) => match.index));
+    source = rewriteAstroGlobs(source, label, astroCalls.map((match) => match.index));
   }
   const calls = codeOccurrences(source, IMPORT_META_GLOB_PATTERN, loader);
-  if (calls === null || calls.length === 0) return source === code ? null : { code: source, specifiers: [], files: [], bases: [] };
+  if (calls === null) return null;
+  const extracted = extractImportMetaGlobs(source, label, calls.map((match) => match.index));
+  if (extracted.globs.length === 0) return source === code ? null : { code: source, specifiers: [], files: [], bases: [] };
 
-  const extracted = extractImportMetaGlobs(source, importer, calls.map((match) => match.index));
+  if (!isInside(projectRoot, file)) {
+    throw new Error(`${file}: import.meta.glob is only supported in files inside the project root ${projectRoot}`);
+  }
+  const importer = label;
   const bases = [...new Set(extracted.globs.flatMap((glob) => importMetaGlobBases(glob, importer)))];
   const candidates = bases.flatMap((base) => filesUnder(projectRoot, base));
   const expanded = expandImportMetaGlobs(extracted.code, extracted.globs, importer, candidates);
@@ -79,13 +85,14 @@ export function expandGlobs(
   };
 }
 
-/** `file` as a project path, which glob keys and candidates are. */
-function projectPath(projectRoot: string, file: string): string {
+function isInside(projectRoot: string, file: string): boolean {
   const relative = path.relative(projectRoot, file);
-  if (relative.startsWith("..") || path.isAbsolute(relative)) {
-    throw new Error(`${file}: import.meta.glob is only supported in files inside the project root ${projectRoot}`);
-  }
-  return normalizeProjectPath(relative);
+  return !relative.startsWith("..") && !path.isAbsolute(relative);
+}
+
+/** `file`, inside the project, as a project path, which glob keys and candidates are. */
+function projectPath(projectRoot: string, file: string): string {
+  return normalizeProjectPath(path.relative(projectRoot, file));
 }
 
 /**
