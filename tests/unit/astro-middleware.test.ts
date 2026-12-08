@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import fs from "fs/promises";
 import os from "os";
 import path from "path";
-import { projectMiddleware } from "../../packages/pletivo/src/astro-host/middleware";
+import { middlewareEntrypoints, projectMiddleware } from "../../packages/pletivo/src/astro-host/middleware";
+import type { AddedMiddleware } from "../../packages/pletivo/src/astro-host/runner";
 
 let root = "";
 
@@ -60,4 +61,19 @@ test("ignores what Astro ignores: .cjs and .cts, and a middleware directory with
 test("names nothing outside an Astro project", async () => {
   await write("src/middleware.ts");
   expect(projectMiddleware(root, "src", null)).toEqual([]);
+});
+
+test("lists the middleware for the cache key in the order it runs: pre entries, src/middleware, post entries", async () => {
+  await write("src/middleware.ts");
+  await write("post.mjs");
+  await write("pre.mjs");
+  const added: AddedMiddleware[] = [
+    { integration: "a", entrypoint: path.join(root, "post.mjs"), order: "post" },
+    { integration: "b", entrypoint: path.join(root, "pre.mjs"), order: "pre" },
+  ];
+  expect(middlewareEntrypoints(root, "src", added)).toEqual([
+    path.join(root, "pre.mjs"),
+    path.join(root, "src/middleware.ts"),
+    path.join(root, "post.mjs"),
+  ]);
 });

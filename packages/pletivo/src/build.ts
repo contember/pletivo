@@ -402,13 +402,18 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
   const rawOutputs = new WeakSet<object>();
   /** Pages the middleware answered with no body, for which Astro writes no file. */
   const emptyOutputs = new WeakSet<object>();
-  /**
-   * Renders in which a page component rendered: this page's own, or a rewrite target's. pletivo
-   * adds a page's CSS, scripts and doctype after the middleware ran, from the build's CSS plan, so
-   * a text body that carries a page's render is written as a page even when the middleware
-   * rewrapped it, and any other body as it is.
-   */
+  /** Renders in which a page component rendered, this page's own or a rewrite target's: the CSS entry follows the innermost. */
   const pageRenders = new WeakSet<object>();
+  /** A page's own response, as its render produced it: written as a page whatever its content-type, as without middleware. */
+  const pageResponses = new WeakSet<Response>();
+
+  function pageResponse(html: string, pageContext: PageContext): Response {
+    const headers = new Headers(pageContext.response?.headers);
+    if (!headers.has("content-type")) headers.set("content-type", "text/html");
+    const response = new Response(PAGE_RENDER + html, { status: pageContext.response?.status ?? 200, headers });
+    pageResponses.add(response);
+    return response;
+  }
 
   /**
    * A page, rendered through the project's middleware as Astro renders every page, and mapped to
@@ -431,9 +436,12 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
       emptyOutputs.add(pageContext);
       return null;
     }
-    const body = await responseText(response, routePattern);
-    if (!pageRenders.has(pageContext) || !isTextResponse(response)) rawOutputs.add(pageContext);
-    return body;
+    const text = await responseText(response, routePattern);
+    // pletivo adds a page's CSS, scripts and doctype after the middleware ran, from the build's CSS
+    // plan: a text body still carrying a page's render is written as a page, any other as it is.
+    const asPage = pageResponses.has(response) || (text.includes(PAGE_RENDER) && isTextResponse(response));
+    if (!asPage) rawOutputs.add(pageContext);
+    return text.replaceAll(PAGE_RENDER, "");
   }
 
   /**
@@ -458,10 +466,9 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
       }
       const rendered = await invokeComponent(component, props, ctx);
       if (rendered instanceof Response) return rendered;
-      if (rendered !== null) pageRenders.add(pageContext);
-      const headers = new Headers(pageContext.response?.headers);
-      if (!headers.has("content-type")) headers.set("content-type", "text/html");
-      return new Response(rendered, { status: pageContext.response?.status ?? 200, headers });
+      if (rendered === null) return new Response(null, { status: pageContext.response?.status ?? 200 });
+      pageRenders.add(pageContext);
+      return pageResponse(rendered, pageContext);
     });
   }
 
@@ -511,17 +518,21 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
         ? astroRewritePath(slashed, astroRootPath ?? "/", astroHost.config.trailingSlash, astroHost.config.build.format)
         : undefined;
       // As in Astro, a rewrite renders in the same context: the target sees the page's locals.
-      const ctx = makePageContext(routePath, params, route, undefined, depth + 1, requestPath, from.locals);
-      if (request !== undefined) ctx.__pageContext.request = request;
+      const ctx = makePageContext(routePath, params, route, undefined, depth + 1, requestPath, from.locals, request);
       let response: Response;
       if (withMiddleware && onRequest !== null) {
         // The target's response as its middleware answered: empty, raw or a redirect stays that.
         response = await middlewareResponse(onRequest, mod.default, props, ctx, routePathOf(route), depth + 1);
       } else {
-        const html = await renderComponent(mod.default, props, ctx);
-        if (html === null) continue;
-        pageRenders.add(ctx.__pageContext);
-        response = htmlResponse(html);
+        const rendered = await invokeComponent(mod.default, props, ctx);
+        if (rendered === null) continue;
+        if (rendered instanceof Response) {
+          // A redirect, a further rewrite or a loop's 508: the rewriting page answers with it, as in Astro.
+          response = rendered;
+        } else {
+          pageRenders.add(ctx.__pageContext);
+          response = pageResponse(rendered, ctx.__pageContext);
+        }
       }
       if (pageRenders.has(ctx.__pageContext)) {
         pageRenders.add(from);
@@ -549,6 +560,8 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
     /** The request path when it is not the page's, as for a rewrite target. */
     requestPath?: string,
     locals: Record<string, unknown> = {},
+    /** A rewrite's `Request` payload, which Astro renders the target with as it is. */
+    request?: Request,
   ) {
     const urlPath = "/" + pathname.replace(/^\//, "");
     // `preferredLocale` is always undefined in static output — there's
@@ -575,7 +588,7 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
       cookies: new AstroCookies(),
       locals,
       // Built from `url` by the shim unless a rewrite's `Request` payload sets it.
-      request: undefined as Request | undefined,
+      request,
       rewrite: (target: string, request?: Request): Promise<Response | null> =>
         resolveRewrite(target, rewriteDepth, pageContext, true, request),
       compressHTML: pageCompressHTML,
@@ -1776,6 +1789,12 @@ export async function renderEndpoint(
   return await response.text();
 }
 
+/**
+ * Marks a page component's render inside a response body in a build, so the body is still known
+ * to be the page after middleware rewraps it as a new Response. Removed before anything is written.
+ */
+const PAGE_RENDER = "<!--pletivo:page-render-->";
+
 /** A body that is text a page can carry: no content-type, `text/*` or any HTML type. */
 function isTextResponse(response: Response): boolean {
   const type = response.headers.get("content-type") ?? "";
@@ -1790,12 +1809,6 @@ async function responseText(response: Response, routePattern: string): Promise<s
   } catch {
     throw new Error(`${routePattern}: the middleware's response is not UTF-8 text; pletivo writes pages as text`);
   }
-}
-
-function htmlResponse(html: string): Response {
-  return new Response(html, {
-    headers: { "content-type": "text/html; charset=utf-8" },
-  });
 }
 
 /** What a page component returned: its HTML, a `Response` (`Astro.redirect`, `Astro.rewrite`), or null. */
@@ -1827,7 +1840,7 @@ async function renderComponent(
     // `return Astro.rewrite(...)`: the rewritten route's HTML, written at
     // this route's path.
     if ((result.headers.get("content-type") ?? "").includes("html")) {
-      return await result.text();
+      return (await result.text()).replaceAll(PAGE_RENDER, "");
     }
     console.warn(
       `  Page returned a ${result.status} Response that is neither a redirect nor HTML, skipping`,

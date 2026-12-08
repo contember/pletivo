@@ -27,12 +27,30 @@ const ASTRO_BUILD: Record<string, string> = {
   "typed/index.html": "<!DOCTYPE html><p>typed text/plain; charset=utf-8: pre,user,post id=none</p>",
   "headers/index.html": "<!DOCTYPE html><p>headers: pre,user,post id=none</p>",
   "loop/index.html": "Loop Detected",
-  "redirect/index.html":
-    '<!doctype html><title>Redirecting to: /target/</title><meta http-equiv="refresh" content="0;url=/target/">' +
-    '<meta name="robots" content="noindex"><link rel="canonical" href="/target/"><body>\t' +
-    '<a href="/target/">Redirecting from <code>/redirect/</code> to <code>/target/</code></a></body>',
+  "redirect/index.html": redirectPage("/redirect/", 301),
   "transformed/index.html": "<!DOCTYPE html><p>transformed by middleware transformed: pre,user,post id=none</p>",
+  // A loop through `next(path)` and the target's own `Astro.rewrite`.
+  "next-loop/index.html": "Loop Detected",
+  "self-rewrite/index.html": "Loop Detected",
+  // The page rendered, but the middleware answered with its own text.
+  "custom-text/index.html": "CUSTOM TEXT",
+  // The page's own response is the page, whatever content-type it set.
+  "svg/index.html": '<!DOCTYPE html><svg xmlns="http://www.w3.org/2000/svg"><title>svg</title></svg>',
+  "redir/index.html": redirectPage("/redir/", 302),
+  // `next(path)` to a page that redirects: the redirect is the rewriting page's.
+  "next-redirect/index.html": redirectPage("/next-redirect/", 302),
+  "echo/index.html": "<!DOCTYPE html><p>echo: </p>",
+  "post-rewrite/index.html": "<!DOCTYPE html><p>echo: </p>",
 };
+
+/** Astro's static redirect page: a 301 refreshes at once, any other status after two seconds. */
+function redirectPage(from: string, status: number): string {
+  return (
+    `<!doctype html><title>Redirecting to: /target/</title><meta http-equiv="refresh" content="${status === 301 ? 0 : 2};url=/target/">` +
+    '<meta name="robots" content="noindex"><link rel="canonical" href="/target/"><body>\t' +
+    `<a href="/target/">Redirecting from <code>${from}</code> to <code>/target/</code></a></body>`
+  );
+}
 
 async function build(cwd: string, args: string[] = []): Promise<{ code: number; output: string }> {
   const child = Bun.spawn(["bun", cli, "build", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
@@ -58,8 +76,13 @@ test("build runs the middleware around every page and writes what Astro writes",
   for (const file of new Bun.Glob("**/*").scanSync(path.join(root, "dist"))) {
     written[file] = await Bun.file(path.join(root, "dist", file)).text();
   }
+  // Astro places a scoped `<style>`'s trailing newline differently, with or without middleware.
+  const { "rewrapped-styled/index.html": styled, ...rest } = written;
   // No file for a response without a body, as in Astro.
-  expect(written).toEqual(ASTRO_BUILD);
+  expect(rest).toEqual(ASTRO_BUILD);
+  // Rewrapped as `text/plain`, the page still gets its CSS.
+  expect(styled).toContain("<style>.note[data-astro-cid-");
+  expect(styled).toContain("rewrapped by middleware styled:");
   expect(output).toContain("  empty.astro: no file written, the middleware's response has no body");
   expect(output).toContain("  rewrite-empty.astro: no file written, the middleware's response has no body");
   expect(output).toContain('Astro.rewrite("/loop/") exceeded 5 hops (a cycle?): answered 508 Loop Detected, as Astro does');
@@ -80,10 +103,14 @@ test("dev serves each page through the middleware, and an edit to it applies wit
     expect({ status: loop.status, body: await loop.text() }).toEqual({ status: 508, body: "Loop Detected" });
     // What the middleware set on the page's response, and through `context.cookies`, is served.
     const headers = await get("/headers/");
-    expect({ header: headers.headers.get("x-middleware"), cookie: headers.headers.get("set-cookie") }).toEqual({
+    expect({ header: headers.headers.get("x-middleware"), cookies: headers.headers.getSetCookie() }).toEqual({
       header: "set",
-      cookie: "middleware=set",
+      cookies: ["middleware=set"],
     });
+    expect(await (await get("/custom-text/")).text()).toBe("CUSTOM TEXT");
+    // A rewrite by path carries the request body, as Astro's `copyRequest` does.
+    const posted = await fetch(new URL("/post-rewrite/", server.url), { method: "POST", body: "hello" });
+    expect(await posted.text()).toContain("<p>echo: hello</p>");
     expect(await (await get("/context-rewrite/")).text()).toContain("<p>target: pre,user,post id=none</p>");
     expect(await (await get("/transformed/")).text()).toContain("<p>transformed by middleware transformed:");
     expect(await (await get("/plain/")).text()).toBe("PLAIN TEXT");
@@ -109,10 +136,10 @@ test("an edit to a module the middleware imports re-renders every page of an inc
   const project = await copyFixture("tmp-astro-middleware-incremental-");
   try {
     expect((await build(project, ["--incremental"])).code).toBe(0);
-    expect((await build(project, ["--incremental"])).output).toContain("0 rendered + 14 cached");
+    expect((await build(project, ["--incremental"])).output).toContain("0 rendered + 23 cached");
     await fs.writeFile(path.join(project, "src/lib/trail.ts"), 'export const USER = "edited";\n');
     const warm = await build(project, ["--incremental"]);
-    expect(warm.output).toContain("14 rendered + 0 cached");
+    expect(warm.output).toContain("23 rendered + 0 cached");
     expect(await Bun.file(path.join(project, "dist/index.html")).text()).toBe("<!DOCTYPE html><p>index: pre,edited,post id=none</p>");
   } finally {
     await fs.rm(project, { recursive: true, force: true });

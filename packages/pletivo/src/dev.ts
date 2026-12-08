@@ -420,8 +420,13 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
         statusText: `Astro.rewrite("${target}") exceeded ${MAX_REWRITE_DEPTH} hops (a cycle?)`,
       });
     }
-    // As Astro's `copyRequest`: the rewriting request at the target's URL.
-    const targetRequest = payloadRequest ?? new Request(new URL(target, req.url), { method: req.method, headers: req.headers });
+    if (payloadRequest === undefined && req.bodyUsed) {
+      throw new Error(
+        "Astro.rewrite() cannot be used if the request body has already been read. If you need to read the body, first clone the request.",
+      );
+    }
+    // As Astro's `copyRequest`: the rewriting request, body included, at the target's URL.
+    const targetRequest = payloadRequest ?? new Request(new URL(target, req.url), req);
     const routePath = rewriteRoutePath(target);
     for (const route of routes) {
       const params = matchRoute(route, routePath);
@@ -456,14 +461,23 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
     return null;
   }
 
-  /** As Astro after middleware: the cookies the render context set reach the browser on any response. */
+  /**
+   * As Astro after middleware: the cookies the render context set reach the browser on any
+   * response, each with its last value, replacing what the page's response carried for that name.
+   */
   function withContextCookies(response: Response, cookies: AstroCookies): Response {
-    const present = new Set(response.headers.getSetCookie());
-    const missing = [...cookies.headers()].filter((cookie) => !present.has(cookie));
-    if (missing.length === 0) return response;
+    const set = [...cookies.headers()];
+    if (set.length === 0) return response;
+    const names = new Set(set.map(cookieName));
+    const kept = response.headers.getSetCookie().filter((cookie) => !names.has(cookieName(cookie)));
     const headers = new Headers(response.headers);
-    for (const cookie of missing) headers.append("set-cookie", cookie);
+    headers.delete("set-cookie");
+    for (const cookie of [...kept, ...set]) headers.append("set-cookie", cookie);
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  }
+
+  function cookieName(setCookie: string): string {
+    return setCookie.slice(0, setCookie.indexOf("=")).trim();
   }
 
   /** An HTML render as the dev server serves it, with what the page wrote to `Astro.response` and `Astro.cookies`. */

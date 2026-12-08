@@ -31,13 +31,23 @@ const answers = defineMiddleware(async (context, next) => {
     return next(new Request(new URL("/item/42/", context.url), { headers: { "x-from": "middleware" } }));
   }
   if (path.startsWith("/loop")) return context.rewrite("/loop/");
-  // Served by dev with the header and the cookie; a build writes the page.
+  // Served by dev with the header and the cookie's last value; a build writes the page.
   if (path.startsWith("/headers")) {
+    context.cookies.set("middleware", "early");
     const response = await next();
     response.headers.set("x-middleware", "set");
     context.cookies.set("middleware", "set");
     return response;
   }
+  // The page rendered, but the middleware answers with its own text: written as it is.
+  if (path.startsWith("/custom-text")) {
+    await next();
+    return new Response("CUSTOM TEXT");
+  }
+  if (path.startsWith("/next-redirect")) return next("/redir/");
+  // A loop through next() and the target's Astro.rewrite.
+  if (path.startsWith("/next-loop")) return next("/self-rewrite/");
+  if (path.startsWith("/post-rewrite")) return context.rewrite("/echo/");
   return next();
 });
 

@@ -56,12 +56,7 @@ export async function loadProjectMiddleware(
   version?: number,
 ): Promise<MiddlewareHandler | null> {
   if (added === null) return null;
-  const file = middlewareFile(path.resolve(projectRoot, srcDir));
-  const entrypoints = [
-    ...added.filter((entry) => entry.order === "pre").map((entry) => entry.entrypoint),
-    ...(file === null ? [] : [file]),
-    ...added.filter((entry) => entry.order === "post").map((entry) => entry.entrypoint),
-  ];
+  const entrypoints = runOrder(projectRoot, srcDir, added);
   if (entrypoints.length === 0) return null;
   const handlers: MiddlewareHandler[] = [];
   for (const entrypoint of entrypoints) {
@@ -76,16 +71,29 @@ export async function loadProjectMiddleware(
   return sequence(...handlers);
 }
 
-/** The project's middleware modules, absolute: the roots of the graph every page renders through. */
+/**
+ * The project's middleware modules, absolute and in the order they run: the roots of the graph
+ * every page renders through. The order is part of what a page renders, so the cache key hashes it.
+ */
 export function middlewareEntrypoints(
   projectRoot: string,
   srcDir: string,
   added: readonly AddedMiddleware[] | null,
 ): string[] {
-  return projectMiddleware(projectRoot, srcDir, added).map(({ kind, entrypoint }) => {
-    if (kind === "file" || path.isAbsolute(entrypoint)) return path.resolve(projectRoot, entrypoint);
-    return resolveFrom(entrypoint, projectRoot);
-  });
+  if (added === null) return [];
+  return runOrder(projectRoot, srcDir, added).map((entrypoint) =>
+    path.isAbsolute(entrypoint) ? entrypoint : resolveFrom(entrypoint, projectRoot),
+  );
+}
+
+/** Astro's order: integrations' `pre` entries, the project's own `src/middleware`, then their `post` entries. */
+function runOrder(projectRoot: string, srcDir: string, added: readonly AddedMiddleware[]): string[] {
+  const file = middlewareFile(path.resolve(projectRoot, srcDir));
+  return [
+    ...added.filter((entry) => entry.order === "pre").map((entry) => entry.entrypoint),
+    ...(file === null ? [] : [file]),
+    ...added.filter((entry) => entry.order === "post").map((entry) => entry.entrypoint),
+  ];
 }
 
 function resolveFrom(entrypoint: string, projectRoot: string): string {

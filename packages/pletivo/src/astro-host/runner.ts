@@ -91,7 +91,7 @@ export interface AstroHost {
   injectedRoutes: InjectedRoute[];
   /** Renderers registered via `addRenderer()`, in registration order. */
   renderers: AstroRendererEntry[];
-  /** Middleware registered via `addMiddleware()`, in registration order. Pletivo does not run it. */
+  /** Middleware registered via `addMiddleware()`, in registration order; the Bun host runs it in Astro's order. */
   addedMiddleware: AddedMiddleware[];
   /** Ran once on startup (setup + server:setup in dev; setup + config:done in build) */
   ready: Promise<void>;
