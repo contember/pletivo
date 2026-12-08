@@ -1,0 +1,7 @@
+---
+const { trail, id } = Astro.locals;
+---
+<html><head><title>styled</title></head><body><p class="note">REWRAP_ME styled: {trail.join(",")} id={id}</p></body></html>
+<style>
+  .note { color: red; }
+</style>

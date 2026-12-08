@@ -194,7 +194,7 @@ describe("Astro.rewrite", () => {
   });
 });
 
-// A bad rewrite must fail loudly. Own fixture + dev server: a cycle or an
+// A bad rewrite must not hang. Own fixture + dev server: a cycle or an
 // unmatched target would otherwise hang the build used above.
 describe("bad Astro.rewrite targets", () => {
   const loopRoot = path.join(import.meta.dir, "../fixture-ssr-globals-loop");
@@ -208,9 +208,10 @@ describe("bad Astro.rewrite targets", () => {
 
   afterAll(() => loopServer?.stop());
 
-  test("a rewrite cycle stops at the hop limit instead of hanging", async () => {
-    const html = await (await fetch(loopBase + "/loop")).text();
-    expect(html).toContain("hops");
+  test("a rewrite cycle stops at the hop limit with Astro's 508 Loop Detected", async () => {
+    const response = await fetch(loopBase + "/loop");
+    expect(response.status).toBe(508);
+    expect(await response.text()).toBe("Loop Detected");
   });
 
   test("a rewrite to an unmatched route errors", async () => {

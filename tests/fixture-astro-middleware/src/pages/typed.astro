@@ -1,0 +1,5 @@
+---
+const { trail, id } = Astro.locals;
+Astro.response.headers.set("content-type", "text/plain; charset=utf-8");
+---
+<p>typed MEDIA: {trail.join(",")} id={id}</p>

@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import fs from "fs/promises";
 import os from "os";
 import path from "path";
-import { projectMiddleware, warnUnrunMiddleware } from "../../packages/pletivo/src/astro-host/middleware";
+import { middlewareEntrypoints, projectMiddleware } from "../../packages/pletivo/src/astro-host/middleware";
+import type { AddedMiddleware } from "../../packages/pletivo/src/astro-host/runner";
 
 let root = "";
 
@@ -62,19 +63,17 @@ test("names nothing outside an Astro project", async () => {
   expect(projectMiddleware(root, "src", null)).toEqual([]);
 });
 
-test("warns once per project and middleware, in one process", async () => {
-  const other = await fs.mkdtemp(path.join(os.tmpdir(), "pletivo-middleware-other-"));
-  const lines: string[] = [];
-  const warn = console.warn;
-  console.warn = (line: string) => void lines.push(line);
-  try {
-    const entry = { source: "src/middleware.ts", kind: "file" as const, entrypoint: "src/middleware.ts" };
-    warnUnrunMiddleware(root, [entry]);
-    warnUnrunMiddleware(root, [entry]);
-    warnUnrunMiddleware(other, [entry]);
-  } finally {
-    console.warn = warn;
-    await fs.rm(other, { recursive: true, force: true });
-  }
-  expect(lines).toHaveLength(2);
+test("lists the middleware for the cache key in the order it runs: pre entries, src/middleware, post entries", async () => {
+  await write("src/middleware.ts");
+  await write("post.mjs");
+  await write("pre.mjs");
+  const added: AddedMiddleware[] = [
+    { integration: "a", entrypoint: path.join(root, "post.mjs"), order: "post" },
+    { integration: "b", entrypoint: path.join(root, "pre.mjs"), order: "pre" },
+  ];
+  expect(middlewareEntrypoints(root, "src", added)).toEqual([
+    path.join(root, "pre.mjs"),
+    path.join(root, "src/middleware.ts"),
+    path.join(root, "post.mjs"),
+  ]);
 });
