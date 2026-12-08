@@ -178,7 +178,6 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
   const distDir = path.join(projectRoot, config.outDir);
   const publicDir = path.join(projectRoot, config.publicDir);
   const islandsDir = path.join(projectRoot, config.srcDir, "islands");
-  const base = config.base.replace(/\/$/, "");
 
   // ── Incremental setup ──
   // Configure both layers of the dep tracker to scope resolution to
@@ -196,6 +195,8 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
   await registerProjectSourcePlugin(projectRoot, config.srcDir);
   const astroHost = await initAstroHost(projectRoot, "build");
   if (astroHost) await registerHtmlPlugin();
+  // The URL prefix of every emitted URL, without a trailing slash; an Astro project's base is in its astro config.
+  const base = urlPrefix(astroHost?.config.base ?? config.base);
   const srcDirError = srcDirMismatch(projectRoot, config.srcDir, astroHost?.configuredSrcDir);
   if (srcDirError) throw new ProjectConfigError(srcDirError);
   configureScopedStyleStrategy(resolveScopedStyleStrategy(astroHost?.config));
@@ -1703,6 +1704,12 @@ function astroRewritePath(target: string, base: string, trailingSlash: string, f
   // Astro's `joinPaths(base, pathname)`.
   if (pathname === "") return withoutTrailing(base) || "/";
   return `${withoutTrailing(base)}/${pathname.replace(/^\//, "")}`;
+}
+
+/** A base as a prefix to join a `/`-led path to: `""` for the root, else `/<base>`. */
+function urlPrefix(base: string): string {
+  const trimmed = base.replace(/^\/+|\/+$/g, "");
+  return trimmed === "" ? "" : `/${trimmed}`;
 }
 
 /** Astro's normalized `base`: a leading slash, and a trailing one as `trailingSlash` asks. */
