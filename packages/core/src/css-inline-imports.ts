@@ -21,25 +21,29 @@ export interface InlinedCss {
 }
 
 /**
- * `css` with each `@import` of a file inlined, recursively, conditions kept as wrapping
- * `@media`, `@supports` and `@layer` blocks. A URL import, and one that names no file, stay
- * as written, moved to the top. `@charset` rules go: a `<style>` element has no encoding of
- * its own to declare. A file imported twice under the same conditions is inlined once, as
- * postcss-import's `skipDuplicates` does. A file importing one it is imported from is not
- * inlined again, and that `@import` goes. Relative
- * `url()`s of an imported file are rebased onto `file`, where the block's CSS is resolved.
+ * `css` with each leading `@import` of a file inlined, recursively, conditions kept as
+ * wrapping `@media`, `@supports` and `@layer` blocks. Only the `@import`s before the first
+ * rule count, as for postcss-import; a later one stays as written, and the browser drops it.
+ * A URL import, and one that names no file, stay as written, moved to the top with the
+ * conditions of the imports that led to it. `@charset` rules go: a `<style>` element has no
+ * encoding of its own to declare. A file imported twice under the same conditions is inlined
+ * once, the first time, as postcss-import's `skipDuplicates` does. A file importing one it is
+ * imported from is not inlined again, and that `@import` goes.
+ *
+ * Unlike Vite's `preprocessCSS`, relative `url()`s of an imported file are rebased onto `file`,
+ * where the block's CSS is resolved, so they name the file the imported sheet names.
  */
 export async function inlineCssImports(css: string, file: string, host: CssImportHost): Promise<InlinedCss> {
-  if (cssPreludeRules(css).every((rule) => rule.name !== "import")) return { css, files: [] };
+  if (leadingRules(css).every((rule) => rule.name !== "import")) return { css, files: [] };
   const state: InlineState = { root: file, host, seen: new Set(), files: [], hoisted: [] };
-  const body = await inlineInto(css, file, "", state, [file]);
+  const body = await inlineInto(css, file, [], state, [file]);
   return { css: state.hoisted.length === 0 ? body : `${state.hoisted.join("\n")}\n${body}`, files: state.files };
 }
 
 interface InlineState {
   root: string;
   host: CssImportHost;
-  /** `file\0conditions` already inlined. */
+  /** `file` plus its non-empty conditions, outermost first, already inlined. */
   seen: Set<string>;
   files: string[];
   hoisted: string[];
@@ -48,33 +52,69 @@ interface InlineState {
 async function inlineInto(
   css: string,
   file: string,
-  conditions: string,
+  /** The non-empty conditions of the imports that led here, outermost first. */
+  conditions: readonly string[],
   state: InlineState,
   stack: readonly string[],
 ): Promise<string> {
   let out = "";
   let from = 0;
-  for (const rule of cssPreludeRules(css)) {
+  for (const rule of leadingRules(css)) {
     out += css.slice(from, rule.start);
     from = rule.end;
     if (rule.name === "charset") continue;
     const target = isUrl(rule.target) ? null : await state.host.resolve(rule.target, file);
-    const source = target === null || stack.includes(target) ? null : await state.host.read(target);
+    if (target !== null && stack.includes(target)) continue;
+    const source = target === null ? null : await state.host.read(target);
+    const nested = rule.conditions === "" ? conditions : [...conditions, rule.conditions];
     if (target === null || source === null) {
-      if (target === null || !stack.includes(target)) state.hoisted.push(css.slice(rule.start, rule.end));
+      state.hoisted.push(conditions.length === 0 ? css.slice(rule.start, rule.end) : hoistedImport(rule.target, nested));
       continue;
     }
-    const key = `${target}\0${conditions}\0${rule.conditions}`;
+    const key = JSON.stringify([target, ...nested]);
     if (state.seen.has(key)) continue;
     state.seen.add(key);
     if (!state.files.includes(target)) state.files.push(target);
-    const inlined = await inlineInto(rebaseUrls(source, target, state.root), target, `${conditions}\0${rule.conditions}`, state, [
-      ...stack,
-      target,
-    ]);
+    const inlined = await inlineInto(rebaseUrls(source, target, state.root), target, nested, state, [...stack, target]);
     out += wrapInConditions(inlined, rule);
   }
   return out + css.slice(from);
+}
+
+/** The `@import` and `@charset` rules before the first other rule; `@layer` statements may sit between them. */
+function leadingRules(css: string): CssPreludeRule[] {
+  const rules: CssPreludeRule[] = [];
+  let from = 0;
+  for (const rule of cssPreludeRules(css)) {
+    const gap = css.slice(from, rule.start).replace(/\/\*[\s\S]*?\*\//g, "").replace(/@layer\s[^{};]*;/gi, "");
+    if (gap.trim() !== "") break;
+    rules.push(rule);
+    from = rule.end;
+  }
+  return rules;
+}
+
+/** An `@import` of `target` under every condition in `conditions`, outermost first, combined. */
+function hoistedImport(target: string, conditions: readonly string[]): string {
+  const parts = conditions.map(splitConditions);
+  const layers = parts.flatMap((part) => (part.layer === null ? [] : [part.layer]));
+  const supports = parts.flatMap((part) => (part.supports === null ? [] : [part.supports]));
+  const media = parts.map((part) => part.media).filter((query) => query !== "");
+  const out = [`@import ${JSON.stringify(target)}`];
+  if (layers.length > 0) out.push(layers.some((name) => name === "") ? "layer" : `layer(${layers.join(".")})`);
+  if (supports.length > 0) out.push(`supports(${supports.join(" and ")})`);
+  if (media.length > 0) out.push(combineMedia(media));
+  return `${out.join(" ")};`;
+}
+
+/** Media query lists that must all match: every combination of one query from each, joined by `and`. */
+function combineMedia(lists: readonly string[]): string {
+  let combined = [""];
+  for (const list of lists) {
+    const queries = list.split(",").map((query) => query.trim());
+    combined = combined.flatMap((prefix) => queries.map((query) => (prefix === "" ? query : `${prefix} and ${query}`)));
+  }
+  return combined.join(", ");
 }
 
 /** Matches postcss-import: `@media` outermost, then `@supports`, then `@layer`. */

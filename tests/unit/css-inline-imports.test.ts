@@ -56,6 +56,35 @@ describe("inlineCssImports", () => {
     expect(result.css).toBe("\n.b{}\n.a{}\n\n@media print {\n\n.b{}\n.a{}\n}");
   });
 
+  test("inlines a file reached at two depths once, where it is first reached, as postcss-import does", async () => {
+    const host = hostOf({
+      "/p/src/pages/a.css": ".x{color:red}",
+      "/p/src/pages/b.css": `@import "./a.css";\n.x{color:blue}`,
+    });
+    const result = await inlineCssImports(`@import "./b.css";\n@import "./a.css";`, PAGE, host);
+    // Vite gives a, b: blue wins. A second copy of a after b would make it red.
+    expect(result.css).toBe(".x{color:red}\n.x{color:blue}\n");
+  });
+
+  test("inlines only the @imports before the first rule; a later one, or one inside a block, stays", async () => {
+    const host = hostOf({ "/p/src/pages/e.css": ".e{}", "/p/src/pages/f.css": ".f{}" });
+    const later = `@layer base;\n/* c */ @import "./e.css";\nh1{margin:0}\n@import "./f.css";\n@media print{@import "./f.css";}`;
+    const result = await inlineCssImports(later, PAGE, host);
+    expect(result.css).toBe(`@layer base;\n/* c */ .e{}\nh1{margin:0}\n@import "./f.css";\n@media print{@import "./f.css";}`);
+    expect(result.files).toEqual(["/p/src/pages/e.css"]);
+  });
+
+  test("keeps the conditions of the imports that led to a URL import it hoists", async () => {
+    const host = hostOf({
+      "/p/src/pages/c.css": `@import "https://example.com/r.css" screen;\n.c{}`,
+      "/p/src/pages/d.css": `@import "./c.css" layer(x) supports(display: grid);`,
+    });
+    const result = await inlineCssImports(`@import "./d.css" print;`, PAGE, host);
+    expect(result.css.split("\n")[0]).toBe(
+      `@import "https://example.com/r.css" layer(x) supports((display: grid)) print and screen;`,
+    );
+  });
+
   test("rebases an imported file's relative url()s onto the component, and drops its @charset", async () => {
     const host = hostOf({
       "/p/styles/theme/a.css": `@charset "utf-8";\n.a{background:url(./img/a.svg#i)}\n.b{background:url("/abs.svg")}\n.c{background:url(data:image/png;base64,AA)}`,
