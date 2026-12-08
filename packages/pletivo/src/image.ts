@@ -15,6 +15,7 @@ import { withBase } from "@pletivo/runtime/base";
 import { recordRuntimeDep } from "./incremental/dep-tracker";
 import type { ImageMetadata } from "@pletivo/core/image-service";
 import {
+  devImageUrl,
   getImageMode,
   imageContentType,
   imageOutputPath,
@@ -69,7 +70,7 @@ export function forgetImageProbe(fsPath: string): void {
 export function imageUrlFor(fsPath: string, outputPath: string): string {
   return getImageMode() === "build"
     ? withBase(`/${outputPath}`)
-    : withBase(`/@image/${path.basename(fsPath)}?f=${fsPath}`);
+    : devImageUrl(fsPath);
 }
 
 // ── Transform registry ─────────────────────────────────────────────────
