@@ -668,7 +668,7 @@ export async function registerAstroPlugin(): Promise<void> {
       for (const id of ["astro:middleware", "astro/middleware"]) {
         mod(id, () => ({
           loader: "ts",
-          contents: `export { defineMiddleware, sequence } from ${JSON.stringify(middlewarePath)};`,
+          contents: `export { createContext, defineMiddleware, sequence, trySerializeLocals } from ${JSON.stringify(middlewarePath)};`,
         }));
       }
 
