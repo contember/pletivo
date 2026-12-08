@@ -572,15 +572,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
         const type = response.headers.get(ROUTE_TYPE_HEADER);
         if (response.status < 300 || (type !== "page" && type !== "fallback")) return response;
         if (fallback.mode === "redirect") return new Response(null, { status: 302, headers: { Location: fallback.to } });
-        return await resolveRewrite(fallback.to, request, {
-          depth: (rewrittenFrom?.depth ?? 0) + 1,
-          response: astroResponse,
-          cookies: astroCookies,
-          locals,
-          clientAddress,
-          originPathname: originPathOf(url),
-          localeOverride,
-        });
+        return await context.rewrite(fallback.to);
       };
       const onRequest = fallbackStep === null ? projectMiddleware : sequence(fallbackStep, projectMiddleware);
       if (isEndpoint && onRequest === null) {
@@ -647,6 +639,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
         response: astroResponse,
         cookies: astroCookies,
         locals,
+        // A fallback's rewrite keeps its locale: Astro computes `currentLocale` once per render.
         rewrite: (target: string, payloadRequest?: Request) =>
           resolveRewrite(target, request, {
             depth: (rewrittenFrom?.depth ?? 0) + 1,
@@ -655,6 +648,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
             locals,
             clientAddress,
             originPathname: originPathOf(url),
+            localeOverride,
           }, payloadRequest),
         clientAddress,
         originPathname: rewrittenFrom?.originPathname ?? originPathOf(url),

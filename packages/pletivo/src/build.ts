@@ -657,8 +657,9 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
       // Built from `url` by the shim unless a rewrite's `Request` payload sets it.
       request,
       originPathname: originPathname ?? originPathOf({ url }),
+      // A fallback's rewrite keeps its locale: Astro computes `currentLocale` once per render.
       rewrite: (target: string, request?: Request): Promise<Response | null> =>
-        resolveRewrite(target, rewriteDepth, pageContext, true, request),
+        resolveRewrite(target, rewriteDepth, pageContext, true, request, localeOverride),
       compressHTML: pageCompressHTML,
       // No request during a build, so `Astro.clientAddress` throws if read.
     };
@@ -1154,7 +1155,7 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
         // Astro swaps the locale in the requested path, so its trailing slash stays.
         const slash = emission.sourcePathname !== "" && context.url.pathname.endsWith("/") ? "/" : "";
         const target = `/${emission.sourcePathname}${slash}`;
-        return await resolveRewrite(target, 0, ctx.__pageContext, true, undefined, emission.targetLocale);
+        return await context.rewrite(target);
       };
       const fallbackRoute = () => new Response(null, { status: 500, headers: { [ROUTE_TYPE_HEADER]: "fallback" } });
       const { value: html, renderedModules, tsxStyles } = await runWithRenderTracking(() =>

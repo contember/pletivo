@@ -214,8 +214,9 @@ describe("bad Astro.rewrite targets", () => {
     expect(await response.text()).toBe("Loop Detected");
   });
 
-  test("a rewrite to an unmatched route errors", async () => {
-    const html = await (await fetch(loopBase + "/missing")).text();
-    expect(html).toContain("matched no route");
+  test("a rewrite to an unmatched route renders Astro's default 404 page, as Astro does", async () => {
+    const response = await fetch(loopBase + "/missing");
+    expect(response.status).toBe(404);
+    expect(await response.text()).toContain("<pre>Path: /no-such-route</pre>");
   });
 });
