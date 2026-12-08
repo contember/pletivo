@@ -195,7 +195,7 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
   if (astroHost) await registerHtmlPlugin();
   const srcDirError = srcDirMismatch(projectRoot, config.srcDir, astroHost?.configuredSrcDir);
   if (srcDirError) throw new ProjectConfigError(srcDirError);
-  warnUnrunMiddleware(projectMiddleware(projectRoot, config.srcDir, astroHost));
+  warnUnrunMiddleware(projectMiddleware(projectRoot, config.srcDir, astroHost?.addedMiddleware ?? null));
   configureScopedStyleStrategy(resolveScopedStyleStrategy(astroHost?.config));
   configureMdModules(projectRoot, config.base, astroHost?.config.trailingSlash, astroHost !== null);
   // Before initCollections: content.config.ts is the first project module imported.

@@ -5,10 +5,13 @@
 
 import { statSync } from "fs";
 import path from "path";
-import type { AstroHost } from "./runner";
+import type { AddedMiddleware } from "./runner";
 
-/** The extensions Astro resolves `src/middleware` and `src/middleware/index` with. */
-const MIDDLEWARE_EXTENSIONS = [".ts", ".mts", ".cts", ".js", ".mjs", ".cjs"];
+/**
+ * Vite's default `resolve.extensions`, in its order, which Astro resolves `src/middleware` and
+ * `src/middleware/index` with. `.json` is left out: Astro picks it up, and its build then fails.
+ */
+const MIDDLEWARE_EXTENSIONS = [".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx"];
 
 export interface ProjectMiddleware {
   /** The project file, or the integration that added it. */
@@ -18,24 +21,40 @@ export interface ProjectMiddleware {
   entrypoint: string;
 }
 
-/** Every middleware the project declares, its own file first. Empty outside an Astro project. */
-export function projectMiddleware(projectRoot: string, srcDir: string, host: AstroHost | null): ProjectMiddleware[] {
-  if (host === null) return [];
+/**
+ * Every middleware the project declares, its own file first. `added` is the Astro host's
+ * `addedMiddleware`; `null` outside an Astro project, which has no middleware.
+ */
+export function projectMiddleware(
+  projectRoot: string,
+  srcDir: string,
+  added: readonly AddedMiddleware[] | null,
+): ProjectMiddleware[] {
+  if (added === null) return [];
   const found: ProjectMiddleware[] = [];
   const file = middlewareFile(path.resolve(projectRoot, srcDir));
   if (file !== null) {
     const relative = path.relative(projectRoot, file).split(path.sep).join("/");
     found.push({ source: relative, kind: "file", entrypoint: relative });
   }
-  for (const added of host.addedMiddleware) {
-    found.push({ source: added.integration, kind: "integration", entrypoint: added.entrypoint });
+  for (const entry of added) {
+    found.push({ source: entry.integration, kind: "integration", entrypoint: entry.entrypoint });
   }
   return found;
 }
 
-/** What `pletivo build` and `pletivo dev` print for each: the middleware is skipped, not run. */
+/** Middleware already named in this process. */
+const warned = new Set<string>();
+
+/**
+ * What `pletivo build` and `pletivo dev` print for each: the middleware is skipped, not run.
+ * Each is named once per process, so dev can call this again whenever the set may have grown.
+ */
 export function warnUnrunMiddleware(middleware: readonly ProjectMiddleware[]): void {
   for (const entry of middleware) {
+    const key = JSON.stringify([entry.kind, entry.source, entry.entrypoint]);
+    if (warned.has(key)) continue;
+    warned.add(key);
     const what = entry.kind === "file"
       ? `${entry.source}: Astro middleware`
       : `${entry.source}: middleware ${entry.entrypoint} added through addMiddleware()`;

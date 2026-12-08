@@ -472,7 +472,7 @@ function unsupportedSemantics(host: AstroHost | null): PrepareDiagnostic[] {
 
 /** Astro middleware, which the Workers host does not run: refused by name rather than skipped. */
 function middlewareDiagnostics(projectRoot: string, srcDir: string, host: AstroHost | null): PrepareDiagnostic[] {
-  return projectMiddleware(projectRoot, srcDir, host).map((entry) =>
+  return projectMiddleware(projectRoot, srcDir, host?.addedMiddleware ?? null).map((entry) =>
     entry.kind === "file"
       ? { source: entry.source, hook: "middleware", reason: "Astro middleware is not run by the Workers host" }
       : {
