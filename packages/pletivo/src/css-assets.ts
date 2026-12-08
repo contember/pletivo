@@ -51,6 +51,8 @@ interface EmittedAsset {
 }
 
 let options: CssAssetOptions | null = null;
+/** Set by the dev server only, so a build never writes a `/@asset/` URL, whatever compiles before it configures. */
+let devSourceAssets = false;
 /**
  * Absolute source path → whether it is below the inline limit and the file written for it, so one
  * font is written once; `null` when it cannot be read. The inline decision is per reference: a
@@ -66,6 +68,11 @@ const sources = new Map<string, { inline: boolean; asset: EmittedAsset | null } 
 export function configureCssAssets(next: CssAssetOptions | null): void {
   options = next;
   sources.clear();
+}
+
+/** Dev: a relative `url()` in unbundled CSS names the file through `/@asset/`. */
+export function serveSourceCssAssetsInDev(): void {
+  devSourceAssets = true;
 }
 
 /** Files written this build, for the build summary. */
@@ -171,11 +178,13 @@ async function resolveCssAsset(file: string, ref: CssAssetRef, active: CssAssetO
  * Relative `url()`s in CSS pletivo emits without bundling it (a source sheet under `srcDir`,
  * Tailwind's output, an `.astro` `<style>`), which is not served from beside its source. As Vite
  * rewrites them: in a build the file under `assets/`, or below the inline limit the `data:` URI
- * Bun writes for a bundled sheet; in dev the file from `/@asset/`. A target that is not a file,
+ * Bun writes for a bundled sheet; in dev the file from `/@asset/`; before either is set up, not
+ * at all. A target that is not a file,
  * or whose `%` escapes do not decode, is left as written, as Vite leaves it.
  */
 export async function rewriteSourceCssAssetUrls(cssFile: string, css: string): Promise<string> {
   const active = options;
+  if (!active && !devSourceAssets) return css;
   const replacements = new Map<string, string>();
   for (const raw of relativeCssAssetRefs(css)) {
     let ref: CssAssetRef;

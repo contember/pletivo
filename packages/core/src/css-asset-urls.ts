@@ -64,7 +64,8 @@ export function splitCssAssetRef(ref: string): CssAssetRef {
  * same target without a fragment may still be inlined.
  */
 export function needsCssAssetFile(ref: CssAssetRef): boolean {
-  return ref.suffix.startsWith("#");
+  // Also after a query: `?v=2#i`.
+  return ref.suffix.includes("#");
 }
 
 /** Whether a target is left for the bundler to inline. */

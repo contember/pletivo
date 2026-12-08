@@ -45,6 +45,7 @@ import { computeCurrentLocale, parsePreferredLocales } from "@pletivo/core/i18n/
 import { setI18nRuntimeState } from "@pletivo/core/i18n/virtual-module";
 import { forgetImageProbe, setImageMode, setSharpResolveBase } from "./image";
 import { setUrlAssetMode } from "./url-asset";
+import { serveSourceCssAssetsInDev } from "./css-assets";
 import { setBase, withBase, stripBase } from "@pletivo/runtime/base";
 import {
   resolveFallbackRoute,
@@ -343,6 +344,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
   setBase((astroHost?.config.base as string | undefined) ?? config.base ?? "/");
   setImageMode("dev");
   setUrlAssetMode("dev");
+  serveSourceCssAssetsInDev();
   // Resolve the optional `sharp` dep from the consumer project, not from
   // pletivo's own (possibly symlinked) location.
   setSharpResolveBase(projectRoot);

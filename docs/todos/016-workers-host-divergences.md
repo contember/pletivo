@@ -368,8 +368,9 @@ rewrite its relative `url()`s the same way, as Vite does: it lands in a page or 
 escapes do not decode, stays as written, as Vite leaves it; it does not fail. An `@import
 url(…)` is never an asset. One spelling differs: in a sheet the Tailwind entry imports,
 an unresolved target is rebased onto the entry by `@tailwindcss/node` in the build and
-kept as written here; and a package sheet in that closure keeps its relative `url()`s
-here, while the build rewrites them. A `url()` inside a comment
+kept as written here; and a package sheet in that closure, or a package `.astro`
+component's `<style>`, keeps its relative `url()`s here, while the build rewrites them.
+Not rewritten on either host yet: SCSS output and CSS Modules. A `url()` inside a comment
 or a string is left alone, as Bun leaves it. A small `.xml`, `.json`, `.js`, `.html` or
 `.md` target fails `Bun.build` ("Cannot import a … file into a CSS file"), but is inlined
 here as an `application/octet-stream` `data:` URI.
