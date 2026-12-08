@@ -118,6 +118,35 @@ describe("collectStaticDeps", () => {
 		}
 	});
 
+	it("keeps a tsconfig-alias import through a symlink to outside the project at its path inside", async () => {
+		const outside = await fs.mkdtemp(path.join(os.tmpdir(), "pletivo-out-"));
+		try {
+			await fs.writeFile(path.join(outside, "util.ts"), `export const u = 1;`);
+			await fs.mkdir(path.join(tmp, "src"), { recursive: true });
+			await fs.symlink(outside, path.join(tmp, "src/shared"));
+			await write("tsconfig.base.json", JSON.stringify({ compilerOptions: { paths: { "@/*": ["./src/*"] } } }));
+			// JSONC, as tsconfig is: comments and a trailing comma.
+			await write("tsconfig.json", `{\n  // the aliases\n  "extends": "./tsconfig.base.json",\n}\n`);
+			const entry = await write("src/page.ts", `import { u } from "@/shared/util"; export const x = u;`);
+			const deps = await collectStaticDeps(entry);
+			expect([...deps].sort()).toEqual([entry, path.join(tmp, "src/shared/util.ts")].sort());
+		} finally {
+			await fs.rm(outside, { recursive: true, force: true });
+		}
+	});
+
+	it("resolves a tsconfig alias by the longest matching prefix, then baseUrl", async () => {
+		const specific = await write("lib/special/a.ts", `export const a = 1;`);
+		const viaBase = await write("root/b.ts", `export const b = 1;`);
+		await write(
+			"tsconfig.json",
+			JSON.stringify({ compilerOptions: { baseUrl: "./root", paths: { "~/*": ["../lib/*"], "~/x/*": ["../lib/special/*"] } } }),
+		);
+		const entry = await write("page.ts", `import { a } from "~/x/a"; import { b } from "b"; export const x = [a, b];`);
+		const deps = await collectStaticDeps(entry);
+		expect([...deps].sort()).toEqual([entry, specific, viaBase].sort());
+	});
+
 	it("resolves a directory to index.mjs or index.cjs", async () => {
 		const esm = await write("esm/index.mjs", `export const e = 1;`);
 		const cjs = await write("cjs/index.cjs", `module.exports = 1;`);

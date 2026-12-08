@@ -21,6 +21,7 @@ import {
   frameworkOfJsxImportSource,
   jsxImportSourcePragma,
 } from "@pletivo/core/framework-jsx";
+import { resolveExtends, TSCONFIG_NAMES } from "./tsconfig";
 
 const JSX_EXTENSIONS = new Set([".tsx", ".jsx"]);
 
@@ -45,7 +46,6 @@ interface Refusal {
   /** The integration that would render the component, or `null` when none would. */
   renderer: string | null;
 }
-const TSCONFIG_NAMES = ["tsconfig.json", "jsconfig.json"];
 
 export interface JsxImportSource {
   value: string;
@@ -155,23 +155,6 @@ function tsconfigJsxImportSource(file: string, seen: Set<string>): string | null
     const parentFile = resolveExtends(parent, path.dirname(file));
     const value = parentFile === null ? null : tsconfigJsxImportSource(parentFile, seen);
     if (value !== null) return value;
-  }
-  return null;
-}
-
-function resolveExtends(specifier: string, fromDir: string): string | null {
-  const candidates = specifier.endsWith(".json") ? [specifier] : [specifier, `${specifier}.json`];
-  for (const candidate of candidates) {
-    if (candidate.startsWith(".") || path.isAbsolute(candidate)) {
-      const file = path.resolve(fromDir, candidate);
-      if (fs.existsSync(file) && fs.statSync(file).isFile()) return file;
-      continue;
-    }
-    try {
-      return Bun.resolveSync(candidate, fromDir);
-    } catch {
-      // try the next spelling
-    }
   }
   return null;
 }

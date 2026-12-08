@@ -8,6 +8,7 @@ import { compileMdModule } from "../md-plugin";
 import type { SourceLoader } from "../code-occurrences";
 import { expandGlobs } from "../import-meta-glob";
 import { globDepKey } from "./glob-dep";
+import { tsconfigAliasTargets } from "../tsconfig";
 
 /**
  * Build the per-file static-import graph by parsing each source file's
@@ -287,6 +288,12 @@ async function resolveSpecifier(specifier: string, importer: string): Promise<st
 	if (clean.startsWith(".") || clean.startsWith("/")) {
 		candidate = path.isAbsolute(clean) ? clean : path.resolve(importerDir, clean);
 	} else {
+		// A tsconfig alias first, spelled out here: Bun's resolver returns the real path, which
+		// for a file reached through a symlink to outside the project leaves the project.
+		for (const target of tsconfigAliasTargets(clean, importerDir)) {
+			const aliased = await resolveFile(target, true);
+			if (aliased.length > 0) return inProject(aliased);
+		}
 		try {
 			candidate = Bun.resolveSync(clean, importerDir);
 		} catch {
