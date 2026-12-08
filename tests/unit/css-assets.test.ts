@@ -36,3 +36,41 @@ describe("rewriteCssAssetUrls", () => {
     }
   });
 });
+
+describe("a #fragment reference", () => {
+  const small = '<svg xmlns="http://www.w3.org/2000/svg"><symbol id="i"/></svg>';
+
+  async function rewrite(css: string): Promise<{ rewritten: string; files: string[]; name: string }> {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "pletivo-css-assets-"));
+    try {
+      await fs.writeFile(path.join(dir, "icons.svg"), small);
+      const outDir = path.join(dir, "out");
+      const options = { outDir, publicPath: "/assets/" };
+      configureCssAssets(options);
+      const rewritten = await rewriteCssAssetUrls(path.join(dir, "site.css"), css, options);
+      const files = await fs.readdir(outDir).catch(() => []);
+      const hasher = new Bun.CryptoHasher("md5");
+      hasher.update(small);
+      return { rewritten, files, name: `icons.${hasher.digest("hex").slice(0, 8)}.svg` };
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("is a file even after the same small target was left inline", async () => {
+    const { rewritten, files, name } = await rewrite(".a { background: url(./icons.svg); }\n.b { mask: url(./icons.svg#i); }\n");
+    expect(rewritten).toBe(
+      ".a { background: url(./icons.svg); }\n" +
+        `.b { mask: url("https://pletivo-asset-placeholder.invalid/assets/${name}#i"); }\n`,
+    );
+    expect(files).toEqual([name]);
+  });
+
+  test("does not turn a later plain reference to the same small target into a file", async () => {
+    const { rewritten, name } = await rewrite(".b { mask: url(./icons.svg#i); }\n.a { background: url(./icons.svg); }\n");
+    expect(rewritten).toBe(
+      `.b { mask: url("https://pletivo-asset-placeholder.invalid/assets/${name}#i"); }\n` +
+        ".a { background: url(./icons.svg); }\n",
+    );
+  });
+});

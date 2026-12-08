@@ -1,10 +1,10 @@
 import path from "path";
 import fs from "fs/promises";
 import type { BunPlugin } from "bun";
-import { DEFAULT_ASSETS_INLINE_LIMIT, type AssetsInlineLimit } from "@pletivo/core/assets-inline";
+import { DEFAULT_ASSETS_INLINE_LIMIT, shouldInlineAsset, type AssetsInlineLimit } from "@pletivo/core/assets-inline";
 import {
   cssAssetFileName,
-  inlinesCssAsset,
+  needsCssAssetFile,
   relativeCssAssetRefs,
   replaceCssAssetUrls,
   splitCssAssetRef,
@@ -48,8 +48,12 @@ interface EmittedAsset {
 }
 
 let options: CssAssetOptions | null = null;
-/** Absolute source path → emitted asset, so one font is written once. */
-const emitted = new Map<string, EmittedAsset | null>();
+/**
+ * Absolute source path → whether it is below the inline limit and the file written for it, so one
+ * font is written once; `null` when it cannot be read. The inline decision is per reference: a
+ * `#fragment` one needs the file even when a plain one to the same target is inlined.
+ */
+const sources = new Map<string, { inline: boolean; asset: EmittedAsset | null } | null>();
 
 /**
  * Enable extraction and point it at a directory. Left unconfigured (dev,
@@ -58,14 +62,14 @@ const emitted = new Map<string, EmittedAsset | null>();
  */
 export function configureCssAssets(next: CssAssetOptions | null): void {
   options = next;
-  emitted.clear();
+  sources.clear();
 }
 
 /** Files written this build, for the build summary. */
 export function emittedCssAssets(): EmittedAsset[] {
   const out: EmittedAsset[] = [];
-  for (const asset of emitted.values()) {
-    if (asset) out.push(asset);
+  for (const source of sources.values()) {
+    if (source?.asset) out.push(source.asset);
   }
   return out;
 }
@@ -133,22 +137,28 @@ async function emitCssAsset(
   const parsed = splitCssAssetRef(ref);
   const file = path.resolve(path.dirname(cssFile), parsed.file);
 
-  const cached = emitted.get(file);
-  if (cached !== undefined) return cached && cached.url + parsed.suffix;
-
-  let bytes: Buffer;
-  try {
-    bytes = await fs.readFile(file);
-  } catch {
-    emitted.set(file, null);
-    return null;
+  let source = sources.get(file);
+  if (source === undefined) {
+    let bytes: Buffer;
+    try {
+      bytes = await fs.readFile(file);
+    } catch {
+      sources.set(file, null);
+      return null;
+    }
+    const inline = shouldInlineAsset(bytes, file, active.inlineLimit ?? DEFAULT_ASSETS_INLINE_LIMIT);
+    source = { inline, asset: null };
+    sources.set(file, source);
+    if (inline && !needsCssAssetFile(parsed)) return null;
+    source.asset = await writeCssAsset(file, bytes, active);
   }
+  if (source === null) return null;
+  if (source.inline && !needsCssAssetFile(parsed)) return null;
+  source.asset ??= await writeCssAsset(file, await fs.readFile(file), active);
+  return source.asset.url + parsed.suffix;
+}
 
-  if (inlinesCssAsset(parsed, bytes, file, active.inlineLimit ?? DEFAULT_ASSETS_INLINE_LIMIT)) {
-    emitted.set(file, null);
-    return null;
-  }
-
+async function writeCssAsset(file: string, bytes: Buffer, active: CssAssetOptions): Promise<EmittedAsset> {
   const hasher = new Bun.CryptoHasher("md5");
   hasher.update(bytes);
   const name = cssAssetFileName(file, hasher.digest("hex").slice(0, 8));
@@ -156,10 +166,5 @@ async function emitCssAsset(
   await fs.mkdir(active.outDir, { recursive: true });
   await fs.writeFile(path.join(active.outDir, name), bytes);
 
-  const asset: EmittedAsset = {
-    url: active.publicPath + name,
-    bytes: bytes.byteLength,
-  };
-  emitted.set(file, asset);
-  return asset.url + parsed.suffix;
+  return { url: active.publicPath + name, bytes: bytes.byteLength };
 }

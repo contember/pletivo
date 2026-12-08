@@ -51,17 +51,22 @@ export function splitCssAssetRef(ref: string): CssAssetRef {
 }
 
 /**
- * Whether a target is left for the bundler to inline. A fragment reference cannot survive
- * being turned into a `data:` URI, so it is always a file — Vite applies the same exception,
- * before the limit.
+ * Whether a reference is a file whatever its size. A fragment cannot survive being turned into
+ * a `data:` URI — Vite applies the same exception, before the limit. Decided per reference: the
+ * same target without a fragment may still be inlined.
  */
+export function needsCssAssetFile(ref: CssAssetRef): boolean {
+  return ref.suffix.startsWith("#");
+}
+
+/** Whether a target is left for the bundler to inline. */
 export function inlinesCssAsset(
   ref: CssAssetRef,
   bytes: Uint8Array,
   filePath: string,
   limit: AssetsInlineLimit,
 ): boolean {
-  return !ref.suffix.startsWith("#") && shouldInlineAsset(bytes, filePath, limit);
+  return !needsCssAssetFile(ref) && shouldInlineAsset(bytes, filePath, limit);
 }
 
 /** The emitted file name: `<stem>.<hash><ext>`, the stem reduced to URL-safe characters. */

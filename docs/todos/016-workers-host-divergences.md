@@ -376,10 +376,10 @@ implementation outside this repository has to add both methods. A record is a li
 to 8 path and md5 pairs per URL, merged by the store, because files with the same name and
 bytes at different paths share one URL.
 
-Known Bun-host bug, not fixed here: `css-assets.ts` caches the inline decision per file, so
-`url(a.svg)` followed by `url(a.svg#i)` inlines both and loses the fragment; and a target
-below the limit is left for Bun to resolve undecoded, so `url("./a%20b.png")` does not find
-`a b.png`. The Workers host decides per reference and decodes, so it diverges there.
+Both hosts decide inlining per reference: `url(a.svg)` below the limit is inlined while
+`url(a.svg#i)` to the same file is written as a file and keeps its fragment. Known Bun-host
+bug, not fixed here: a target below the limit is left for Bun to resolve undecoded, so
+`url("./a%20b.png")` does not find `a b.png`. The Workers host decodes, so it diverges there.
 
 **What the fork cost, and what replaced it.** `fixture-tailwind` used to be the
 only assertion anywhere that this host's JS candidate scanner plus Tailwind over a
