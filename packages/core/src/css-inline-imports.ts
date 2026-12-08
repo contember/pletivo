@@ -27,7 +27,8 @@ export interface InlinedCss {
  * A URL import, and one that names no file, move to the top, under the conditions of the
  * imports that led to it. `@charset` rules go: a `<style>` element has no
  * encoding of its own to declare. A file imported twice under the same conditions is inlined
- * once, the first time, as postcss-import's `skipDuplicates` does. A file importing one it is
+ * once, the first time, as postcss-import's `skipDuplicates` does; so is a file with the text of
+ * one inlined before under them, unless that text has an `@import`. A file importing one it is
  * imported from is not inlined again, and that `@import` goes.
  *
  * Unlike Vite's `preprocessCSS`, relative `url()`s of an imported file are rebased onto `file`,
@@ -35,7 +36,7 @@ export interface InlinedCss {
  */
 export async function inlineCssImports(css: string, file: string, host: CssImportHost): Promise<InlinedCss> {
   if (leadingRules(css).every((rule) => rule.name !== "import")) return { css, files: [] };
-  const state: InlineState = { root: file, host, seen: new Set(), files: [], hoisted: [] };
+  const state: InlineState = { root: file, host, seen: new Set(), seenContent: new Set(), files: [], hoisted: [] };
   const body = await inlineInto(css, file, [], state, [file]);
   return { css: state.hoisted.length === 0 ? body : `${state.hoisted.join("\n")}\n${body}`, files: state.files };
 }
@@ -45,6 +46,8 @@ interface InlineState {
   host: CssImportHost;
   /** `file` plus its non-empty conditions, outermost first, already inlined. */
   seen: Set<string>;
+  /** The same for a file's text, once inlined without an `@import` of its own. */
+  seenContent: Set<string>;
   files: string[];
   hoisted: string[];
 }
@@ -75,6 +78,9 @@ async function inlineInto(
     if (state.seen.has(key)) continue;
     state.seen.add(key);
     if (!state.files.includes(target)) state.files.push(target);
+    const contentKey = JSON.stringify([source, ...nested]);
+    if (state.seenContent.has(contentKey)) continue;
+    if (cssPreludeRules(source).every((rule) => rule.name !== "import")) state.seenContent.add(contentKey);
     const inlined = await inlineInto(rebaseUrls(source, target, state.root), target, nested, state, [...stack, target]);
     out += wrapInConditions(inlined, rule);
   }

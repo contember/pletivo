@@ -66,6 +66,34 @@ describe("inlineCssImports", () => {
     expect(result.css).toBe(".x{color:red}\n.x{color:blue}\n");
   });
 
+  test("skips a file with the text of one inlined before under the same conditions, as postcss-import does", async () => {
+    const host = hostOf({
+      "/p/src/pages/a.css": ".x{color:red}",
+      "/p/src/pages/b.css": ".x{color:blue}",
+      "/p/src/pages/copy.css": ".x{color:red}",
+    });
+    const result = await inlineCssImports(
+      `@import "./a.css";\n@import "./b.css";\n@import "./copy.css";\n@import "./copy.css" print;`,
+      PAGE,
+      host,
+    );
+    // Vite gives a, b: blue wins. The copy after b would make it red.
+    expect(result.css).toBe(".x{color:red}\n.x{color:blue}\n\n@media print {\n.x{color:red}\n}");
+    // Still read, so the block changes when the copy does.
+    expect(result.files).toEqual(["/p/src/pages/a.css", "/p/src/pages/b.css", "/p/src/pages/copy.css"]);
+  });
+
+  test("inlines again a file with the text of one before when that text has an @import", async () => {
+    const host = hostOf({
+      "/p/src/pages/one/a.css": `@import "./x.css";`,
+      "/p/src/pages/one/x.css": ".one{}",
+      "/p/src/pages/two/a.css": `@import "./x.css";`,
+      "/p/src/pages/two/x.css": ".two{}",
+    });
+    const result = await inlineCssImports(`@import "./one/a.css";\n@import "./two/a.css";`, PAGE, host);
+    expect(result.css).toBe(".one{}\n.two{}");
+  });
+
   test("stops at a @layer statement after the first @import, as the browser does", async () => {
     const host = hostOf({ "/p/src/pages/a.css": ".a{}", "/p/src/pages/b.css": ".b{}" });
     const result = await inlineCssImports(`@import "./a.css";\n@layer x;\n@import "./b.css";`, PAGE, host);
