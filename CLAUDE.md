@@ -64,8 +64,9 @@ layering is broken — do not weaken it.
 A handful of re-export stubs remain in `packages/pletivo/src/` on purpose:
 `runtime/{jsx-runtime,hooks,astro-shim}.ts` and `content/index.ts` are named in
 the package's `exports`, and Node forbids an `exports` target outside the package
-directory. `runtime/astro-container.ts` and `i18n/virtual-module.ts` are pinned by
-`pletivoSrcDir` string paths in `astro-plugin.ts`, and `mdx-content.ts` likewise in `mdx-plugin.ts`.
+directory. `runtime/astro-container.ts`, `runtime/middleware.ts` and
+`i18n/virtual-module.ts` are pinned by `pletivoSrcDir` string paths in
+`astro-plugin.ts`, and `mdx-content.ts` likewise in `mdx-plugin.ts`.
 
 ## Release
 
@@ -104,6 +105,7 @@ gh run watch $(gh run list --workflow=release.yml --limit=1 --json databaseId -q
 - Island props must be JSON-serializable.
 - Every host renders a page inside `runInPage(pageContext, …)` from the runtime shim. A render path that skips it leaves components reached from MDX content or a `.tsx` page without the page's `Astro.url`, `locals` and `response`, and nothing fails loudly.
 - **Bun applies tsconfig `paths` at run time, not just in `tsc`.** `preact/hooks` is mapped to the SSR no-op stub, which is correct for SSR and wrong for anything building a client bundle. Re-rooting a resolve does not escape it — Bun walks up from the resolve base to find a tsconfig, and node_modules sits under the repo root. `islandPlugin()` therefore resolves preact subpaths through preact's own `exports` map. See `docs/todos/013`; this shipped broken for months because the build stayed green.
+- On the Bun host, a page renders through the project's Astro middleware (`renderPage` in `build.ts` and in `dev.ts`). A render path that calls the component directly skips it, and the page renders without the `locals`, redirects and rewrites the middleware sets. A rewrite target shares the rewriting page's `locals`, as in Astro. The middleware's module graph is part of the incremental cache key.
 - Hoisted `.astro` CSS is emitted in **import-graph order** (depth-first post-order from the page module), not in loader or render order. That order is what the cascade resolves ties by. See `docs/todos/014`.
 - A thrown `astro:config:setup` does not disable the integration for the process. The failure lands in `host.setupErrors`, rides on the dev error overlay, and the hook is re-run on every file change (rate-limited on requests) until it passes. Hooks are therefore re-entrant: the retry context dedupes `injectRoute` / `injectScript` / `updateConfig` so a partially-applied hook does not register its side effects twice.
 - Build CSS is chunked by *the set of page entries that reach a CSS module* (`planJsImportedCss`), one stylesheet per set plus a shared sheet. A page whose module graph wasn't collected this build — restored from the incremental cache, or a dynamic route whose module was never imported — has unknown reach and must link **every** group; dropping that fallback silently loses CSS. The walk follows static imports and `import()` with a string specifier. On a full build, anything it can't attribute (hoisted-script CSS, a computed `import()`, a bare or aliased specifier) goes in the shared sheet, never nowhere; on a warm build some of it is lost, see `docs/todos/026`. A cached page is not rendered, so a module its render imports dynamically does not load: the cache entry lists the graph modules the page reaches only through `import()` (`dynamicModules`; their nodes once per cache in `dynamicNodes`, a framework component's in-memory `<style>` text in `virtualCss`), and the build puts them back before the plan where no module loaded, dropping a stylesheet deleted since. The warm walk then equals a full build's.

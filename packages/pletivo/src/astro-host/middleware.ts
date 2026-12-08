@@ -1,10 +1,11 @@
 /**
  * Astro middleware in a project: its `src/middleware` module, and what integrations register
- * through `addMiddleware`. Pletivo runs none of it, so each is named where it would be skipped.
+ * through `addMiddleware`. The Bun host runs it around every page; `prepare` refuses it by name.
  */
 
 import { statSync } from "fs";
 import path from "path";
+import { sequence, type MiddlewareHandler } from "@pletivo/runtime/middleware";
 import type { AddedMiddleware } from "./runner";
 
 /**
@@ -43,24 +44,65 @@ export function projectMiddleware(
   return found;
 }
 
-/** Middleware already named in this process. */
-const warned = new Set<string>();
-
 /**
- * What `pletivo build` and `pletivo dev` print for each: the middleware is skipped, not run.
- * Each is named once per process, so dev can call this again whenever the set may have grown.
+ * The project's middleware as one handler, in Astro's order: integrations' `pre` entries, the
+ * project's own `src/middleware`, then their `post` entries. Null when there is none. `version`
+ * is dev's module version, so an edited middleware loads again.
  */
-export function warnUnrunMiddleware(projectRoot: string, middleware: readonly ProjectMiddleware[]): void {
-  for (const entry of middleware) {
-    // Keyed by project too: one process may build several, and each names its own.
-    const key = JSON.stringify([projectRoot, entry.kind, entry.source, entry.entrypoint]);
-    if (warned.has(key)) continue;
-    warned.add(key);
-    const what = entry.kind === "file"
-      ? `${entry.source}: Astro middleware`
-      : `${entry.source}: middleware ${entry.entrypoint} added through addMiddleware()`;
-    console.warn(`  [pletivo] ${what} is not run; pages render as if it were absent`);
+export async function loadProjectMiddleware(
+  projectRoot: string,
+  srcDir: string,
+  added: readonly AddedMiddleware[] | null,
+  version?: number,
+): Promise<MiddlewareHandler | null> {
+  if (added === null) return null;
+  const file = middlewareFile(path.resolve(projectRoot, srcDir));
+  const entrypoints = [
+    ...added.filter((entry) => entry.order === "pre").map((entry) => entry.entrypoint),
+    ...(file === null ? [] : [file]),
+    ...added.filter((entry) => entry.order === "post").map((entry) => entry.entrypoint),
+  ];
+  if (entrypoints.length === 0) return null;
+  const handlers: MiddlewareHandler[] = [];
+  for (const entrypoint of entrypoints) {
+    const specifier = path.isAbsolute(entrypoint) ? entrypoint : Bun.resolveSync(entrypoint, projectRoot);
+    const module: Record<string, unknown> = await import(version === undefined ? specifier : `${specifier}?v=${version}`);
+    const onRequest = module.onRequest;
+    if (!isMiddlewareHandler(onRequest)) {
+      throw new Error(`${displayPath(projectRoot, specifier)}: Astro middleware must export an \`onRequest\` function`);
+    }
+    handlers.push(onRequest);
   }
+  return sequence(...handlers);
+}
+
+/** The project's middleware modules, absolute: the roots of the graph every page renders through. */
+export function middlewareEntrypoints(
+  projectRoot: string,
+  srcDir: string,
+  added: readonly AddedMiddleware[] | null,
+): string[] {
+  return projectMiddleware(projectRoot, srcDir, added).map(({ kind, entrypoint }) => {
+    if (kind === "file" || path.isAbsolute(entrypoint)) return path.resolve(projectRoot, entrypoint);
+    return resolveFrom(entrypoint, projectRoot);
+  });
+}
+
+function resolveFrom(entrypoint: string, projectRoot: string): string {
+  try {
+    return Bun.resolveSync(entrypoint, projectRoot);
+  } catch {
+    return path.resolve(projectRoot, entrypoint);
+  }
+}
+
+function isMiddlewareHandler(value: unknown): value is MiddlewareHandler {
+  return typeof value === "function";
+}
+
+function displayPath(projectRoot: string, file: string): string {
+  const relative = path.relative(projectRoot, file);
+  return relative.startsWith("..") || path.isAbsolute(relative) ? file : relative.split(path.sep).join("/");
 }
 
 function middlewareFile(srcPath: string): string | null {

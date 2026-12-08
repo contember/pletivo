@@ -439,6 +439,7 @@ export async function registerAstroPlugin(): Promise<void> {
   // The content module itself, for helpers that stay out of the public `pletivo/content`.
   const contentCollectionPath = path.resolve(pletivoSrcDir, "content/collection.ts");
   const i18nVirtualPath = path.resolve(pletivoSrcDir, "i18n/virtual-module.ts");
+  const middlewarePath = path.resolve(pletivoSrcDir, "runtime/middleware.ts");
   const imagePath = path.resolve(pletivoSrcDir, "image.ts");
   // Zod is a dep of pletivo; resolve from pletivo's package context. The
   // fallback for `astro/zod` when the project has no astro.
@@ -662,6 +663,14 @@ export async function registerAstroPlugin(): Promise<void> {
         loader: "ts",
         contents: `export * from ${JSON.stringify(i18nVirtualPath)};`,
       }));
+
+      // `astro/middleware` too: Astro's own module pulls in its render core.
+      for (const id of ["astro:middleware", "astro/middleware"]) {
+        mod(id, () => ({
+          loader: "ts",
+          contents: `export { defineMiddleware, sequence } from ${JSON.stringify(middlewarePath)};`,
+        }));
+      }
 
       // `astro:assets` — image optimization pipeline. Provides
       // `getImage()` and `imageConfig` that Astro's `<Image>` and

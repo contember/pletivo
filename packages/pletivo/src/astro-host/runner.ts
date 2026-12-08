@@ -237,6 +237,11 @@ export async function initAstroHost(
       addWatchFile() {},
       addClientDirective() {},
       addMiddleware(entry) {
+        // Astro's check and message: there is no default order.
+        if (entry.order !== "pre" && entry.order !== "post") {
+          throw new Error(`The "${integration.name}" integration is trying to add middleware but did not specify an order.`);
+        }
+        const order = entry.order;
         const entrypoint = entry.entrypoint instanceof URL
           ? (entry.entrypoint.protocol === "file:" ? fileURLToPath(entry.entrypoint) : entry.entrypoint.href)
           : entry.entrypoint;
@@ -244,7 +249,7 @@ export async function initAstroHost(
         if (dedupe && addedMiddleware.some((added) => added.integration === integration.name && added.entrypoint === entrypoint)) {
           return;
         }
-        addedMiddleware.push({ integration: integration.name, entrypoint, order: entry.order ?? "post" });
+        addedMiddleware.push({ integration: integration.name, entrypoint, order });
       },
       addDevToolbarApp() {},
       addPageExtension() {},

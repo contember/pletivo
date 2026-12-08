@@ -57,10 +57,11 @@ These contracts landed after the measurements below. They are the current baseli
   does not know, so both pass the root-relative `../` path instead. The hosts agree with
   each other, and the scope id no longer depends on where the checkout lives
   (`test/fixture-outside-root`).
-- Astro middleware does not run on either host. `prepare` refuses it by name: a
-  project's `src/middleware.*` or `src/middleware/index.*`, and each `addMiddleware()`
-  an integration makes. `pletivo build` and `pletivo dev` name each in a warning and
-  render without it ([028](028-astro-fixtures.md)).
+- Astro middleware runs on the Bun host only. `pletivo build` and `pletivo dev` run a
+  project's `src/middleware.*` or `src/middleware/index.*` and each `addMiddleware()` entry
+  around every page, in Astro's order (`pre`, the project's own, `post`). `prepare` refuses
+  each by name for this host. On the Bun host, endpoints, i18n fallback pages and the dev
+  server's 404 page still render without middleware.
 - The isolate's logic is a typed module, `src/isolate-entry.ts`, bundled by
   `scripts/build-runtime.ts` into the committed `src/generated/runtime-modules.ts` with
   the runtime and protocol kept external; `test/runtime-modules.test.ts` fails when the

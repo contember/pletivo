@@ -1,0 +1,7 @@
+---
+export function getStaticPaths() {
+  return [{ params: { id: "42" } }];
+}
+const { trail, id } = Astro.locals;
+---
+<p>item {Astro.params.id}: {trail.join(",")} id={id}</p>

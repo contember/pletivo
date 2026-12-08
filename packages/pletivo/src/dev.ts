@@ -2,12 +2,13 @@ import path from "path";
 import fs from "fs";
 import { watch } from "fs";
 import { scanRoutes } from "./router";
-import { matchRoute, resolveScriptRoute, type Route, type RouteParams, type StaticPath } from "@pletivo/core/router";
+import { matchRoute, resolveScriptRoute, routePath as routePathOf, type Route, type RouteParams, type StaticPath } from "@pletivo/core/router";
 import { createPaginate } from "@pletivo/core/paginate";
 import { escapeStyleEnd } from "@pletivo/core/inline-style";
 import { collectionsOptionsFor, getContentBaseDirs, initCollections, runWithBunContentRuntime } from "./content/collection";
 import { resetIslandRegistry, getUsedIslands } from "@pletivo/runtime/island";
-import { runInPage, runWithRenderTracking, AstroCookies, MAX_REWRITE_DEPTH, type AstroResponse, type PageContext } from "@pletivo/runtime/astro-shim";
+import { runInPage, runWithRenderTracking, rewriteTarget, AstroCookies, MAX_REWRITE_DEPTH, type AstroResponse, type PageContext } from "@pletivo/runtime/astro-shim";
+import { callMiddleware, createMiddlewareContext } from "@pletivo/runtime/middleware";
 import { hydrationScript } from "@pletivo/runtime/hydration";
 import { finalizeIslandScripts } from "@pletivo/runtime/astro-islands/index";
 import { hmrClientScript } from "@pletivo/runtime/hmr-client";
@@ -32,8 +33,7 @@ import {
   codeFromLoadResult,
   pluginLoad,
   pluginResolveId,
-  projectMiddleware,
-  warnUnrunMiddleware,
+  loadProjectMiddleware,
   type SetupFailure,
 } from "./astro-host";
 import { resolveConfigWatchFiles, watchConfigFiles, type ConfigWatcher } from "./dev-config-watch";
@@ -270,9 +270,6 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
     const recovered = await astroHost.retryFailedSetup();
     if (recovered.length > 0) console.log(`  astro:config:setup recovered → ${recovered.join(", ")}`);
   }
-  // Again on every file change and setup recovery: a new src/middleware or a recovered hook's addMiddleware().
-  const warnMiddleware = (): void => warnUnrunMiddleware(projectRoot, projectMiddleware(projectRoot, config.srcDir, astroHost?.addedMiddleware ?? null));
-  warnMiddleware();
   await wireAstroRenderers();
   {
     const vite = astroHost?.config.vite as
@@ -305,7 +302,6 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
     const recovered = await astroHost.retryFailedSetup();
     if (recovered.length === 0) return;
     console.log(`  astro:config:setup recovered → ${recovered.join(", ")}`);
-    warnMiddleware();
     // A recovered hook may have registered a renderer. A process wires one set (its compilers are
     // Bun plugins), so changing a wired set takes a new process, as a config change does.
     const names = rendererNames();
@@ -397,6 +393,10 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
     depth: number;
     response: AstroResponse;
     cookies: AstroCookies;
+    /** As in Astro, a rewrite renders in the same context: the target sees the page's locals. */
+    locals: Record<string, unknown>;
+    /** A middleware `next(payload)`: the target renders without the middleware again, as in Astro. */
+    withoutMiddleware?: boolean;
   }
 
   /**
@@ -413,10 +413,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
         `Astro.rewrite("${target}") exceeded ${MAX_REWRITE_DEPTH} hops (a cycle?)`,
       );
     }
-    // As Astro: a target under the base is routed without it.
-    const slashed = (target.split("?")[0] || "/").replace(/^\/+/, "/");
-    const rawPath = stripBase(slashed) ?? slashed;
-    const routePath = rawPath === "/" ? "/" : rawPath.replace(/\/$/, "");
+    const routePath = rewriteRoutePath(target);
     for (const route of routes) {
       const params = matchRoute(route, routePath);
       if (params === null) continue;
@@ -431,6 +428,34 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       if (response !== null) return response;
     }
     return null;
+  }
+
+  /** As Astro: a target under the base is routed without it. */
+  function rewriteRoutePath(target: string): string {
+    const slashed = (target.split("?")[0] || "/").replace(/^\/+/, "/");
+    const rawPath = stripBase(slashed) ?? slashed;
+    return rawPath === "/" ? "/" : rawPath.replace(/\/$/, "");
+  }
+
+  /** The params of the route a URL renders, which a middleware `sequence` step passes on after a rewrite. */
+  function paramsAt(url: URL): RouteParams {
+    const routed = rewriteRoutePath(url.pathname);
+    for (const route of routes) {
+      const params = matchRoute(route, routed);
+      if (params !== null) return params;
+    }
+    return {};
+  }
+
+  /** An HTML render as the dev server serves it, with what the page wrote to `Astro.response` and `Astro.cookies`. */
+  function htmlOutcomeResponse(outcome: { html: string; response?: AstroResponse; cookies?: AstroCookies }): Response {
+    // Content-Type stays ours unless the page overrode it explicitly.
+    const headers = new Headers({ "Content-Type": "text/html; charset=utf-8" });
+    outcome.response?.headers.forEach((v, k) => headers.set(k, v));
+    for (const cookie of outcome.cookies?.headers() ?? []) {
+      headers.append("set-cookie", cookie);
+    }
+    return new Response(outcome.html, { status: outcome.response?.status ?? 200, headers });
   }
 
   async function renderPage(
@@ -488,6 +513,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
         headers: new Headers(),
       };
       const astroCookies = rewrittenFrom?.cookies ?? new AstroCookies(request);
+      const locals = rewrittenFrom?.locals ?? {};
       const pageContext = {
         url: new URL(pathname || "/", origin),
         site: siteUrl,
@@ -498,91 +524,124 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
         preferredLocaleList,
         response: astroResponse,
         cookies: astroCookies,
+        locals,
         rewrite: (target: string) =>
           resolveRewrite(target, request, {
             depth: (rewrittenFrom?.depth ?? 0) + 1,
             response: astroResponse,
             cookies: astroCookies,
+            locals,
           }),
         clientAddress: clientAddressOf(request),
       };
 
-      resetIslandRegistry();
-      const { value: renderResult, renderedModules, tsxStyles } = await runWithRenderTracking(async () => {
-        let r = runInPage(pageContext, () => component({ ...props, __pageContext: pageContext }));
-        if (r instanceof Promise) r = await r;
-        return r;
+      const onRequest = rewrittenFrom?.withoutMiddleware
+        ? null
+        : await loadProjectMiddleware(projectRoot, config.srcDir, astroHost?.addedMiddleware ?? null, getDevVersion());
+      if (onRequest === null) return await renderBody();
+      // The page's own render is the last `next()`; kept, so a page the middleware passes through
+      // is served as one (error snapshots included), not as an opaque Response.
+      const page: { outcome?: RenderOutcome; response?: Response } = {};
+      const context = createMiddlewareContext(pageContext, props, routePathOf(route), paramsAt);
+      const response = await callMiddleware(onRequest, context, async (payload) => {
+        if (payload !== undefined) {
+          const rewritten = await resolveRewrite(rewriteTarget(payload), request, {
+            depth: (rewrittenFrom?.depth ?? 0) + 1,
+            response: astroResponse,
+            cookies: astroCookies,
+            locals,
+            withoutMiddleware: true,
+          });
+          return rewritten ?? new Response(null, { status: 404 });
+        }
+        const outcome = await renderBody();
+        if (outcome === null) return new Response(null, { status: 404 });
+        if (!outcome.ok) throw outcome.error;
+        page.outcome = outcome;
+        page.response = "raw" in outcome ? outcome.raw : htmlOutcomeResponse(outcome);
+        return page.response;
       });
+      if (page.outcome !== undefined && response === page.response) return page.outcome;
+      return { ok: true, raw: response };
 
-      // `return Astro.redirect(...)` — serve it as a real redirect. The
-      // Response already carries the accumulated headers and cookies.
-      if (renderResult instanceof Response) {
-        return { ok: true, raw: renderResult };
+      async function renderBody(): Promise<RenderOutcome | null> {
+        resetIslandRegistry();
+        const { value: renderResult, renderedModules, tsxStyles } = await runWithRenderTracking(async () => {
+          let r = runInPage(pageContext, () => component({ ...props, __pageContext: pageContext }));
+          if (r instanceof Promise) r = await r;
+          return r;
+        });
+
+        // `return Astro.redirect(...)` — serve it as a real redirect. The
+        // Response already carries the accumulated headers and cookies.
+        if (renderResult instanceof Response) {
+          return { ok: true, raw: renderResult };
+        }
+
+        let html: string;
+        if (typeof renderResult === "string") {
+          html = renderResult;
+        } else if (renderResult && typeof renderResult === "object" && "__html" in renderResult) {
+          html = (renderResult as { __html: string }).__html;
+        } else {
+          return null;
+        }
+        // Each Astro island carries its scripts; the page keeps the first of each, in document order.
+        html = finalizeIslandScripts(html);
+        const doctype = pageDoctype(html, { compressHTML: resolveCompressHTML(astroHost?.config), partial: Boolean(mod.partial) });
+
+        // Inject dev stylesheet link + HMR / hydration scripts + any
+        // integration-injected scripts (`injectScript('page', code)` from
+        // Astro integrations). The stylesheet link is emitted unconditionally —
+        // buildCss's Tailwind pipeline runs per-request, so even projects
+        // without a manual <link> get styles.
+        //
+        // Scoped CSS from <style> blocks is inlined per-page: we match
+        // astro scope ids present in this page's HTML to include only
+        // relevant entries, avoiding cross-page leaks from unscoped rules.
+        const styleLink = `<link rel="stylesheet" href="${withBase("/__styles.css")}">`;
+        const pageAstroCss = await getAstroCssForPage({
+          entryFile: fullPath,
+          astroScopes: extractAstroScopes(html),
+          renderedModules,
+        });
+        const pageTsxCss = tsxStyles.length > 0 ? tsxStyles.join("\n") : "";
+        const combinedCss = [pageAstroCss, pageTsxCss].filter(Boolean).join("\n");
+        const scopedStyleTag = combinedCss ? `<style>${escapeStyleEnd(combinedCss)}</style>` : "";
+        const beforeHydration = astroHost?.injectedBeforeHydrationScripts
+          ?.map((s) => `<script type="module">${s}</script>`)
+          .join("\n") ?? "";
+        const hydrationBlock = getUsedIslands().size > 0
+          ? (beforeHydration ? "\n" + beforeHydration : "") + "\n" + hydrationScript()
+          : "";
+        const scripts = hmrClientScript() + hydrationBlock;
+        const pageScript = await devPageScript();
+        const integrationScripts = astroHost
+          ? [
+              ...astroHost.injectedHeadScripts.map((s) => `<script>${s}</script>`),
+              ...(pageScript === null ? [] : [`<script type="module">${pageScript}</script>`]),
+            ].join("\n")
+          : "";
+        const headInjection = styleLink + "\n" + scopedStyleTag + "\n" + scripts + (integrationScripts ? "\n" + integrationScripts : "");
+        if (html.includes("</head>")) {
+          html = html.replace("</head>", () => headInjection + "\n</head>");
+        } else if (html.includes("</body>")) {
+          html = html.replace("</body>", () => headInjection + "\n</body>");
+        } else {
+          html += headInjection;
+        }
+
+        html = doctype + html;
+
+        // Run registered Vite plugins' transformIndexHtml hooks. Nua CMS
+        // relies on this being available even if it currently calls its own
+        // html-processor from middleware instead.
+        if (astroHost) {
+          html = await astroHost.server.transformIndexHtml(pathname, html);
+        }
+
+        return { ok: true, html, response: astroResponse, cookies: astroCookies };
       }
-
-      let html: string;
-      if (typeof renderResult === "string") {
-        html = renderResult;
-      } else if (renderResult && typeof renderResult === "object" && "__html" in renderResult) {
-        html = (renderResult as { __html: string }).__html;
-      } else {
-        return null;
-      }
-      // Each Astro island carries its scripts; the page keeps the first of each, in document order.
-      html = finalizeIslandScripts(html);
-      const doctype = pageDoctype(html, { compressHTML: resolveCompressHTML(astroHost?.config), partial: Boolean(mod.partial) });
-
-      // Inject dev stylesheet link + HMR / hydration scripts + any
-      // integration-injected scripts (`injectScript('page', code)` from
-      // Astro integrations). The stylesheet link is emitted unconditionally —
-      // buildCss's Tailwind pipeline runs per-request, so even projects
-      // without a manual <link> get styles.
-      //
-      // Scoped CSS from <style> blocks is inlined per-page: we match
-      // astro scope ids present in this page's HTML to include only
-      // relevant entries, avoiding cross-page leaks from unscoped rules.
-      const styleLink = `<link rel="stylesheet" href="${withBase("/__styles.css")}">`;
-      const pageAstroCss = await getAstroCssForPage({
-        entryFile: fullPath,
-        astroScopes: extractAstroScopes(html),
-        renderedModules,
-      });
-      const pageTsxCss = tsxStyles.length > 0 ? tsxStyles.join("\n") : "";
-      const combinedCss = [pageAstroCss, pageTsxCss].filter(Boolean).join("\n");
-      const scopedStyleTag = combinedCss ? `<style>${escapeStyleEnd(combinedCss)}</style>` : "";
-      const beforeHydration = astroHost?.injectedBeforeHydrationScripts
-        ?.map((s) => `<script type="module">${s}</script>`)
-        .join("\n") ?? "";
-      const hydrationBlock = getUsedIslands().size > 0
-        ? (beforeHydration ? "\n" + beforeHydration : "") + "\n" + hydrationScript()
-        : "";
-      const scripts = hmrClientScript() + hydrationBlock;
-      const pageScript = await devPageScript();
-      const integrationScripts = astroHost
-        ? [
-            ...astroHost.injectedHeadScripts.map((s) => `<script>${s}</script>`),
-            ...(pageScript === null ? [] : [`<script type="module">${pageScript}</script>`]),
-          ].join("\n")
-        : "";
-      const headInjection = styleLink + "\n" + scopedStyleTag + "\n" + scripts + (integrationScripts ? "\n" + integrationScripts : "");
-      if (html.includes("</head>")) {
-        html = html.replace("</head>", () => headInjection + "\n</head>");
-      } else if (html.includes("</body>")) {
-        html = html.replace("</body>", () => headInjection + "\n</body>");
-      } else {
-        html += headInjection;
-      }
-
-      html = doctype + html;
-
-      // Run registered Vite plugins' transformIndexHtml hooks. Nua CMS
-      // relies on this being available even if it currently calls its own
-      // html-processor from middleware instead.
-      if (astroHost) {
-        html = await astroHost.server.transformIndexHtml(pathname, html);
-      }
-
-      return { ok: true, html, response: astroResponse, cookies: astroCookies };
     } catch (e) {
       console.error(`Error rendering ${route.file}:`, e);
       return { ok: false, error: e };
@@ -818,17 +877,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
     if (outcome.ok) {
       if ("raw" in outcome) return outcome.raw;
       if (!seesRawErrors(req)) snapshots.remember(pathname, outcome.html);
-      // Merge anything the page wrote to `Astro.response` / `Astro.cookies`.
-      // Content-Type stays ours unless the page overrode it explicitly.
-      const headers = new Headers(htmlHeaders);
-      outcome.response?.headers.forEach((v, k) => headers.set(k, v));
-      for (const cookie of outcome.cookies?.headers() ?? []) {
-        headers.append("set-cookie", cookie);
-      }
-      return new Response(outcome.html, {
-        status: outcome.response?.status ?? 200,
-        headers,
-      });
+      return htmlOutcomeResponse(outcome);
     }
     if (seesRawErrors(req)) {
       return new Response(formatDevErrorHtml(outcome.error), { headers: htmlHeaders });
@@ -869,6 +918,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       headers: new Headers(),
     };
     const cookies = new AstroCookies(req);
+    const locals: Record<string, unknown> = {};
     const pageContext = {
       url: reqUrl ?? new URL("/", origin),
       site: siteUrl,
@@ -879,9 +929,10 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       preferredLocaleList: [] as string[],
       response,
       cookies,
+      locals,
       rewrite: req
         ? (target: string) =>
-            resolveRewrite(target, req, { depth: 1, response, cookies })
+            resolveRewrite(target, req, { depth: 1, response, cookies, locals })
         : undefined,
       clientAddress: req ? clientAddressOf(req) : undefined,
     };
@@ -1459,7 +1510,6 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       }
 
       await retrySetup(true);
-      warnMiddleware();
       broadcastHmr(JSON.stringify({ type: hmrType }));
     }),
   );
