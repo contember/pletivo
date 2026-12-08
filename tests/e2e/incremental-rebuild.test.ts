@@ -283,6 +283,11 @@ describe("e2e incremental rebuild", () => {
 		await fs.rm(path.join(projectRoot, "src/notes/b.ts"));
 		expect(runBuild().stdout).toMatch(/1 rendered \+ 2 cached/);
 		expect(await notes()).toContain("<p>note A2</p>");
+
+		// What no glob lists by default changes nothing.
+		await write("src/notes/node_modules/pkg/index.ts", `export default "vendored";\n`);
+		await write("src/notes/.draft.ts", `export default "draft";\n`);
+		expect(runBuild().stdout).toMatch(/0 rendered \+ 3 cached/);
 	});
 
 	it("--clean wipes the cache and forces every page to re-render", async () => {

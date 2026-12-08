@@ -556,6 +556,8 @@ export async function canReuseFingerprint(filePath: string, prev: DepFingerprint
 /**
  * Recursive sorted listing of a directory's entries, returned as paths
  * relative to `dir`. Used as the input to a directory fingerprint hash.
+ * Skipped: dot entries, which no glob lists by default, and `node_modules`, which is costly
+ * to walk and holds no project content.
  */
 async function collectDirListing(dir: string): Promise<string[]> {
   const out: string[] = [];
@@ -567,6 +569,7 @@ async function collectDirListing(dir: string): Promise<string[]> {
       return;
     }
     for (const entry of entries) {
+      if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
       const childRel = rel ? `${rel}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
         await walk(path.join(current, entry.name), childRel);
