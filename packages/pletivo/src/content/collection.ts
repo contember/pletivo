@@ -16,10 +16,12 @@ import fs from "fs";
 import { pathToFileURL } from "url";
 import { Glob } from "bun";
 import { z } from "zod";
+import type { AstroConfig } from "@pletivo/core/astro-host/types";
 import {
   createContentRuntime,
   imageSchemaFor,
   runWithContentRuntime,
+  type CollectionsOptions,
   type ContentHost,
   type ContentScan,
 } from "@pletivo/core/content/collection";
@@ -146,6 +148,14 @@ const bunContentRuntime = createContentRuntime(bunContentHost);
 /** Enter the Bun host's single content lifecycle. */
 export function runWithBunContentRuntime<T>(fn: () => T): T {
   return runWithContentRuntime(bunContentRuntime, fn);
+}
+
+/** What an Astro project's config (null for a pletivo-native project) tells `initCollections`. */
+export function collectionsOptionsFor(config: AstroConfig | null | undefined): CollectionsOptions {
+  if (!config) return {};
+  const legacy = config.legacy;
+  const legacyCollections = typeof legacy === "object" && legacy !== null && Reflect.get(legacy, "collections") === true;
+  return { astro: { legacyCollections } };
 }
 
 export * from "@pletivo/core/content/collection";

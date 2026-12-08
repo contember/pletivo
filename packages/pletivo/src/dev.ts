@@ -5,7 +5,7 @@ import { scanRoutes } from "./router";
 import { matchRoute, resolveScriptRoute, type Route, type RouteParams, type StaticPath } from "@pletivo/core/router";
 import { createPaginate } from "@pletivo/core/paginate";
 import { escapeStyleEnd } from "@pletivo/core/inline-style";
-import { getContentBaseDirs, initCollections, runWithBunContentRuntime } from "./content/collection";
+import { collectionsOptionsFor, getContentBaseDirs, initCollections, runWithBunContentRuntime } from "./content/collection";
 import { resetIslandRegistry, getUsedIslands } from "@pletivo/runtime/island";
 import { runInPage, runWithRenderTracking, AstroCookies, MAX_REWRITE_DEPTH, type AstroResponse, type PageContext } from "@pletivo/runtime/astro-shim";
 import { hydrationScript } from "@pletivo/runtime/hydration";
@@ -329,7 +329,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
     broadcastHmr(JSON.stringify({ type: "reload" }));
   }
 
-  await initCollections(projectRoot, config.srcDir);
+  await initCollections(projectRoot, config.srcDir, collectionsOptionsFor(astroHost?.config));
   let routes = await scanRoutes(pagesDir, { html: astroHost !== null });
   // Resolve i18n once per dev-server start; renderPage uses it to set
   // Astro.currentLocale from the matched route and Astro.preferredLocale
@@ -1438,7 +1438,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       console.log(`  ${config.srcDir}/${filename} changed → ${hmrType} update (${clients} clients)`);
 
       if (filename.startsWith("content/") || /^content\.config\.(ts|mts|mjs|js)$/.test(filename)) {
-        await initCollections(projectRoot, config.srcDir);
+        await initCollections(projectRoot, config.srcDir, collectionsOptionsFor(astroHost?.config));
       }
 
       if (filename.startsWith("pages/")) {
@@ -1488,7 +1488,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       watch(rootDir, { recursive: true }, async (_event, filename) =>
         runWithBunContentRuntime(async () => {
           if (!filename || filename.includes("_tmp_")) return;
-          await initCollections(projectRoot, config.srcDir); // clears the collection cache
+          await initCollections(projectRoot, config.srcDir, collectionsOptionsFor(astroHost?.config)); // clears the collection cache
           if (astroHost) {
             const absPath = path.join(rootDir, filename);
             astroHost.server.watcher.emit(fs.existsSync(absPath) ? "change" : "unlink", absPath);

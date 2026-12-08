@@ -6,6 +6,7 @@ import { createPaginate } from "@pletivo/core/paginate";
 import { escapeStyleEnd } from "@pletivo/core/inline-style";
 import {
   CONTENT_CONFIG_CANDIDATES,
+  collectionsOptionsFor,
   initCollections,
   getValidationFailures,
   runWithBunContentRuntime,
@@ -216,7 +217,7 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
   configureImportGraphCompilers(astroRenderers?.compilers ?? []);
   phase("plugins+astroHost", tPlugins);
   const tColl = performance.now();
-  await initCollections(projectRoot, config.srcDir);
+  await initCollections(projectRoot, config.srcDir, collectionsOptionsFor(astroHost?.config));
   phase("initCollections", tColl);
 
   // Before the cache load: neither hook reads the cache, and `astro:build:setup` may
