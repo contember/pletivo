@@ -378,8 +378,11 @@ escapes do not decode, stays as written, as Vite leaves it; it does not fail. An
 url(…)` is never an asset. One spelling differs: in a sheet the Tailwind entry imports,
 an unresolved target is rebased onto the entry by `@tailwindcss/node` in the build and
 kept as written here; and a package sheet in that closure, or a package `.astro`
-component's `<style>`, keeps its relative `url()`s here, while the build rewrites them.
-Not rewritten on either host yet: SCSS output and CSS Modules. A `url()` inside a comment
+component's `<style>`, keeps its relative `url()`s here, while the build rewrites them:
+the artifact carries no package asset bytes. The build also rewrites SCSS output and CSS
+Modules, which this host does not support (below). In SCSS, a `url()` is resolved against
+the entry file, not against the partial that wrote it, which Vite's sass importer rebases
+onto. A `url()` inside a comment
 or a string is left alone, as Bun leaves it. A small `.xml`, `.json`, `.js`, `.html` or
 `.md` target fails `Bun.build` ("Cannot import a … file into a CSS file"), but is inlined
 here as an `application/octet-stream` `data:` URI.
@@ -388,11 +391,13 @@ An `@import` with a condition (`layer()`, a media query, `supports()`) loses it 
 graph emits the imported sheet unwrapped and the rule is dropped, where Bun wraps the
 imported rules in the condition.
 
-An `@import` in an `.astro` `<style>` (plain CSS, no `lang`) is inlined before the compiler
+An `@import` in an `.astro` `<style>` Astro reads as CSS (no `lang`, an empty one, `css`,
+`postcss` or `pcss`) is inlined before the compiler
 scopes the block, on both hosts, by `@pletivo/core/css-inline-imports`, as Astro's Vite
 `preprocessCSS` does through postcss-import: only the `@import`s before the first rule, the
 imported rules scoped, a condition kept as a wrapping `@media`, `@supports` or `@layer`, a file
-reached twice under the same conditions inlined once. An extensionless specifier names the file
+reached twice under the same conditions inlined once, and so a file with the text of one inlined
+before under them, unless that text has an `@import`. An extensionless specifier names the file
 or that name plus `.css`. The Bun host passes it as the compiler's `preprocessStyle`; this host
 inlines the bodies before the compile and hands them over as `preprocessedStyles`, data that
 crosses to the compiler isolate, and the cache entry keeps the text of every file an import
