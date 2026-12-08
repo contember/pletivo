@@ -462,6 +462,26 @@ describe("injected scripts and strict parsing", () => {
     expect(() => parsePreparedSite(limit)).toThrow("$.artifact.config.assetsInlineLimit: expected a finite number");
   });
 
+  test("round-trips astroCollections and rejects a malformed one, by name", () => {
+    const prepared: PreparedSite = {
+      artifact: {
+        version: ARTIFACT_VERSION,
+        config: { astroCollections: { legacyCollections: true } },
+        scripts: { headInline: [], page: [] },
+        modules: [],
+        resolutions: [],
+      },
+    };
+    expect(parsePreparedSite(JSON.parse(serializePreparedSite(prepared)))).toEqual(prepared);
+
+    const flag = JSON.parse(JSON.stringify(prepared));
+    flag.artifact.config.astroCollections.legacyCollections = "true";
+    expect(() => parsePreparedSite(flag)).toThrow("$.artifact.config.astroCollections.legacyCollections: expected a boolean");
+    const extra = JSON.parse(JSON.stringify(prepared));
+    extra.artifact.config.astroCollections.other = 1;
+    expect(() => parsePreparedSite(extra)).toThrow("$.artifact.config.astroCollections");
+  });
+
   async function unresolvedImportOf(source: string): Promise<UnresolvedImportError> {
     const error = await compileProject({
       files: new Map([["src/pages/a.ts", source]]),

@@ -464,6 +464,7 @@ describe("pletivo prepare", () => {
       compressHTML: true,
       inlineStylesheets: "auto",
       assetsInlineLimit: 4096,
+      astroCollections: { legacyCollections: false },
     });
     expect(site.artifact.resolutions).toContainEqual({
       importer: "project:src/pages/index.astro",
@@ -866,6 +867,7 @@ describe("pletivo prepare on the vendor fixture", () => {
       compressHTML: true,
       inlineStylesheets: "auto",
       assetsInlineLimit: 4096,
+      astroCollections: { legacyCollections: false },
     });
   });
 

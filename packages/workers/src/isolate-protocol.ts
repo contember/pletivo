@@ -46,6 +46,8 @@ interface IsolateRequestBase {
   rootDir?: string;
   /** The source directory relative to `rootDir`: where a legacy collection's `content/<name>` sits. */
   srcDir?: string;
+  /** Present exactly in an Astro project: its collections follow Astro's semantics. */
+  astroCollections?: { legacyCollections: boolean };
   /** The origin `astro:i18n` helpers build absolute URLs with, as the page's render would. */
   site?: string;
 }

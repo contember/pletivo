@@ -768,7 +768,10 @@ async function callIsolate(input: {
   const stub = options.loader.get(key, immutableCodeFactory(workerCode));
 
   // Before the handle opens: a layout it cannot read must not leave one open.
-  const contentLayout = content ? { rootDir: projectRoot(options), srcDir: srcDirInRoot(options) } : null;
+  const astroCollections = options.artifact?.prepared.artifact.config.astroCollections;
+  const contentLayout = content
+    ? { rootDir: projectRoot(options), srcDir: srcDirInRoot(options), ...(astroCollections ? { astroCollections } : {}) }
+    : null;
   // Opened per render: the isolate outlives the request, so the ref travels with it.
   const handle = content ? content.store.open(options.files, options.assets, content.owner) : null;
   const requestBody: IsolateRequest = handle ? { ...body, contentRef: handle.ref, ...contentLayout } : body;
