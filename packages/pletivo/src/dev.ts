@@ -552,9 +552,13 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       const locals = rewrittenFrom?.locals ?? {};
       const clientAddress = rewrittenFrom?.clientAddress ?? clientAddressOf(request);
       const requestUrl = new URL(request.url);
+      // The path as requested, base and trailing slash included, as Astro's; set on the origin, so a
+      // path starting with `//` stays a path.
+      const url = new URL(origin);
+      url.pathname = requestUrl.pathname;
+      url.search = requestUrl.search;
       const pageContext = {
-        // The path as requested, base and trailing slash included, as Astro's.
-        url: new URL(requestUrl.pathname + requestUrl.search, origin),
+        url,
         site: siteUrl,
         params,
         request,
