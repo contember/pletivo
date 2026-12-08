@@ -555,6 +555,13 @@ now stated on `ContentScan.files`.
 `pletivo/content` all already resolve on the Bun host, and the Workers host
 accepts the same three. Nothing new is forced on a project written for Bun.
 
+**An Astro project's collections follow Astro's semantics on both hosts.** An unknown
+collection warns and reads as empty, and under `legacy.collections` a config-less
+folder of `src/content/` is a collection of the kind its files are. Core cannot tell an
+Astro project from its files, so `initCollections` takes it as an option: the Bun host
+reads it from the Astro config, the Workers host from the artifact's `astroCollections`,
+which `prepare` writes and the render request carries into the isolate.
+
 **Files reach the isolate over a loopback binding, not in the module map.**
 `globalOutbound: null` stays — the two are independent, so the isolate is still
 cut off from the network while `env.PLETIVO_CONTENT` answers `scan`/`read`.

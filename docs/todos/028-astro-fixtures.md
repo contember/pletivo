@@ -1,7 +1,7 @@
 # 028 — Astro's own test fixtures, built by pletivo
 
 **Priority:** S-tier
-**Status:** open; 105 of 202 pass (41 at baseline); what is left is ranked below
+**Status:** open; 106 of 202 pass (41 at baseline); what is left is ranked below
 **Area:** Astro compatibility, measured
 
 `tests/astro-fixtures/run.ts` copies a fixed subset of the fixtures in
@@ -97,9 +97,11 @@ first showed it passing; it may also have needed earlier gaps.
 | 31–32 | `Astro.currentLocale` read from the path; only the root redirects to the default locale | 4: i18n-routing-base, i18n-routing-dynamic, i18n-routing-prefix-always, redirects-i18n | |
 | 33–34 | `{true}` renders as `true`; `astro:config/client` and `astro:config/server` | astro-manifest | |
 | 35–36 | An imported `.svg` is a component rendering the file inline (Astro's `createSvgComponent`), on both hosts; an SVG's size from its `viewBox` as Astro's image-size reads it | | 2 error → fail: core-image-svg (5/5 pages equal; `serialize.json` differs only in the hashed file name), core-image-svg-optimized (needs `experimental.svgo`) |
+| 37–38 | In an Astro project an unknown collection warns and reads as empty, as Astro's does; under `legacy.collections` a config-less folder of JSON/YAML is a data collection with Astro's ids | content-collections-empty-dir | legacy-data-collections error → fail (ids and data equal; the entry shape and the `[id].json` routes differ) |
 
 Gaps 35–36 were measured with `--only` on the three `core-image-svg*` fixtures; the
 totals above are from the last full run.
+Gaps 37–38 were measured with `--only` on the seven `legacy.collections` fixtures.
 
 ## What is left
 
@@ -113,8 +115,8 @@ have more than one gap, so closing one does not always make it pass.
 | Which CSS a page gets | 12: alias-tsconfig-baseurl-only, astro-client-only, astro-css-bundling, astro-partial-html, content, content-collections-base, css-double-bundle, css-import-as-inline, css-order-dynamic-import, css-order-import, hoisted-imports, page-level-styles | decision, [014](014-astro-css-cascade-order.md), [019](019-css-chunking.md) | pletivo ships every `src/**/*.css` to every page, unimported files too, and always inlines a page's `.astro` CSS. An `@import` in a `<style>` is inlined and scoped as Astro does it; astro-css-bundling now differs only by the unimported `src/css` files every page gets |
 | Middleware | 10: custom-404-loop-case-4, i18n-routing-manual, i18n-routing-manual-with-default-middleware, middleware-no-user-middleware, middleware-sequence-rewrite, middleware-ssg, redirects, reroute, rewrite-custom-404, rewrite-dynamic-routing | feature, no todo yet | pletivo does not run `src/middleware` or `addMiddleware()` in a static build: the Bun host warns by name, `prepare` refuses by name |
 | `import.meta.glob` and `Astro.glob` | 8: alias-tsconfig, astro-global, astro-markdown-frontmatter-injection, astro-scripts, css-dangling-references, debug-component, glob-pages-css, static-build | decision, [016](016-workers-host-divergences.md) | the Workers host has the transform (`packages/workers/src/compile/import-meta-glob.ts`); the Bun host needs it too, either moved to core or forked |
-| `legacy.collections` | 7: content-collections, content-collections-empty-dir, css-inline-stylesheets, css-inline-stylesheets-2, css-inline-stylesheets-3, legacy-content-collections, legacy-data-collections | decision, [006](006-content-layer-custom-loaders.md) | A legacy `.md` entry's `layout:` (needs a host seam: core cannot import the layout), Astro's slugged ids, and an unknown collection being a warning rather than an error (an error-semantics decision) |
-| Endpoints and mixed params | 5: api-routes, data-collections, data-collections-schema, reuse-injected-entrypoint, routing-priority | feature, [012](012-endpoint-routes.md) | A route segment that mixes a param with text (`[id].json`, `[lang]-[v]`): the router's segment model has one kind per segment, and about 30 places read it, the Workers host's included. Also endpoint routes with `getStaticPaths`, injected routes reused with different params |
+| Endpoints and mixed params | 6: api-routes, data-collections, data-collections-schema, legacy-data-collections, reuse-injected-entrypoint, routing-priority | feature, [012](012-endpoint-routes.md) | A route segment that mixes a param with text (`[id].json`, `[lang]-[v]`): the router's segment model has one kind per segment, and about 30 places read it, the Workers host's included. Also endpoint routes with `getStaticPaths`, injected routes reused with different params |
+| `legacy.collections` | 5: content-collections, css-inline-stylesheets, css-inline-stylesheets-2, css-inline-stylesheets-3, legacy-content-collections | decision, [006](006-content-layer-custom-loaders.md) | A legacy `.md` entry's `layout:` (needs a host seam: core cannot import the layout), Astro's slugged ids, and a legacy entry's shape (Astro's carries `collection`, pletivo's `body` and `_filePath`). Unknown collections and config-less data folders now behave as Astro's (gaps 37–38) |
 | Fonts and CSP | 5: css-assets, csp, csp-fonts, fonts, fontsource-package | feature | `astro:assets` `Font`, `Astro.csp`, font files from packages |
 | Equivalent output | 5: astro-component-bundling, astro-env, middleware-tailwind, tailwindcss, view-transitions | not a gap | Minifier and Tailwind version differences in text that means the same |
 | One fixture each | 16 | mixed | astro-basic (`file://` import), alias-tsconfig-no-baseurl (Bun applies tsconfig `paths` only with a `baseUrl`), astro-mode (`.env` by mode: Bun loads `.env.development` at process start), astro-generator (`Astro.generator` says pletivo), astro-envs (Vite `transform` hooks on JSON), astro-markdown (`?url` of a `.md`), astro-directives (compiler 2.13 vs 3.0 orders `define:vars`), content-layer (`file()` loader), content-layer-rendering (`glob()`'s default id is not slugged as Astro's), content-layer-remark-plugins (MDX remark frontmatter), dynamic-route-collision (Astro's output contradicts its own test; pletivo follows the test), get-static-paths-pages (Astro takes `Astro.params` from the URL), integration-add-page-extension (`addPageExtension` is a no-op; the router knows a fixed list of page extensions), root-srcdir-css (a decision: pletivo stops when its `srcDir` and astro.config's differ), ssr-prerender-chunks (adapter output), virtual-astro-file |
@@ -182,7 +184,7 @@ table is in this file's history.
 | content with spaces in folder name | **pass** | 1/1 | 1/1 |  |
 | content-collections | fail | 5/5 | 1/3 | collections.json: `…emaConfig":1,"withSlugConfig":95,"withUnionSchema":136,"withSymlinkedContent":1` vs `…emaConfig":1,"withSlugConfig":37,"withUnionSchema":50,… |
 | content-collections-base | fail | 1/1 | 0/1 | docs/index.html: `<link rel="stylesheet" href="/docs/[bundle]/1.css">` vs `</head>` |
-| content-collections-empty-dir | error |  |  | error: Collection "blogs" not found. Define it in src/content.config.ts or src/content/config.ts |
+| content-collections-empty-dir | **pass** | 1/1 | 1/1 |  |
 | content-collections-mutation | **pass** | 2/2 | 2/2 |  |
 | content-collections-same-contents | **pass** | 1/1 | 1/1 |  |
 | content-layer | error |  |  | SyntaxError: Export named 'file' not found in module 'astro/loaders'. |
@@ -262,7 +264,7 @@ table is in this file's history.
 | large-array | **pass** | 1/1 | 1/1 |  |
 | lazy-layout | **pass** | 1/1 | 1/1 |  |
 | legacy-content-collections | fail | 5/5 | 1/3 | collections.json: `…Config":1,"withSchemaConfig":42,"withSlugConfig":75,"withUnionSchema":86,"withS` vs `…Config":1,"withSchemaConfig":45,"withSlugConfig":81,"w… |
-| legacy-data-collections | error |  |  | error: Collection "authors-without-config" not found. Define it in src/content.config.ts or src/content/config.ts |
+| legacy-data-collections | fail | 3/9 +2 | 0/0 | missing authors/Ben Holmes.json, authors/Fred K Schott.json, authors/Nate Moore.json (+3); extra authors/[id].json, translations/[lang].json; authors/all.json: … |
 | markdown | fail | 4/9 | 3/9 | missing dot-markdown-page/index.html, dot-mdown-page/index.html, dot-mdwn-page/index.html (+2); images/index.html: `<img src="/[asset]/houston~1.webp" alt="hous… |
 | middleware-no-user-middleware | fail | 1/4 | 1/4 | missing post/index.html, pre/index.html, url/index.html |
 | middleware-sequence-request-clone | **pass** | 1/1 | 1/1 |  |
