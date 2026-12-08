@@ -143,8 +143,9 @@ export function expandImportMetaGlobs(
       const loaded = pick === "" ? `import(${literal})` : `import(${literal}).then((module) => module${pick})`;
       return `${JSON.stringify(key)}: () => ${loaded}`;
     });
-    // Parenthesized, so `() => import.meta.glob(…)` returns the object rather than opening a block.
-    out = out.split(glob.placeholder).join(`({${entries.join(", ")}})`);
+    // Vite's form: an arrow body returns the object rather than opening a block, and a line
+    // without a semicolon before it is not called with it.
+    out = out.split(glob.placeholder).join(`/* #__PURE__ */ Object.assign({${entries.join(", ")}})`);
   }
   return { code: declarations.length === 0 ? out : `${declarations.join("\n")}\n${out}`, specifiers };
 }
@@ -161,7 +162,18 @@ export function importMetaGlobBases(glob: ImportMetaGlob, importer: string): str
   return [...bases];
 }
 
-/** The literal directory a pattern (a project path) starts with. */
+function commonBase(bases: readonly string[]): string {
+  const [first, ...rest] = bases.map((base) => (base === "" ? [] : base.split("/")));
+  if (first === undefined) return "";
+  let length = first.length;
+  for (const segments of rest) {
+    let shared = 0;
+    while (shared < length && shared < segments.length && segments[shared] === first[shared]) shared++;
+    length = shared;
+  }
+  return first.slice(0, length).join("/");
+}
+
 function patternBase(pattern: string): string {
   const literal: string[] = [];
   // The last segment names files; a literal one is a file, so its directory is the base.
@@ -174,24 +186,18 @@ function patternBase(pattern: string): string {
 
 /** The files a glob matches, in path order as Vite lists them, each with its key. */
 function matchGlob(glob: ImportMetaGlob, files: readonly string[], importer: string): { key: string; file: string }[] {
-  const include: ((file: string) => boolean)[] = [];
-  const exclude: ((file: string) => boolean)[] = [];
-  for (const { pattern, negated } of projectPatterns(glob, importer)) {
-    const matches = globMatcher(pattern);
-    if (negated) {
-      exclude.push(matches);
-      continue;
-    }
-    // Vite ignores `node_modules` below the base by default; a pattern may still start inside one.
-    const base = patternBase(pattern);
-    const below = base === "" ? 0 : base.length + 1;
-    include.push((file) => matches(file) && !file.slice(below).split("/").includes("node_modules"));
-  }
+  const patterns = projectPatterns(glob, importer);
+  const include = patterns.filter(({ negated }) => !negated).map(({ pattern }) => globMatcher(pattern));
+  const exclude = patterns.filter(({ negated }) => negated).map(({ pattern }) => globMatcher(pattern));
+  // Vite ignores `node_modules` below the common base of the included patterns; they may start inside one.
+  const base = commonBase(patterns.filter(({ negated }) => !negated).map(({ pattern }) => patternBase(pattern)));
+  const below = base === "" ? 0 : base.length + 1;
+  const ignored = (file: string) => file.slice(below).split("/").includes("node_modules");
   // As Vite decides it: keys are importer-relative only when no pattern is root-relative.
   const relative = glob.patterns.every((pattern) => pattern.startsWith(".") || pattern.startsWith("!"));
   const importerDir = directoryOf(importer);
   return files
-    .filter((file) => include.some((match) => match(file)) && !exclude.some((match) => match(file)))
+    .filter((file) => include.some((match) => match(file)) && !exclude.some((match) => match(file)) && !ignored(file))
     .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
     .map((file) => ({ key: relative ? relativeSpecifier(importerDir, file) : `/${file}`, file }));
 }
@@ -200,23 +206,27 @@ function matchGlob(glob: ImportMetaGlob, files: readonly string[], importer: str
 function projectPatterns(
   glob: ImportMetaGlob,
   importer: string,
-): { pattern: string; negated: boolean; written: string }[] {
+): { pattern: string; negated: boolean }[] {
   const importerDir = directoryOf(importer);
   return glob.patterns.map((entry) => {
     const negated = entry.startsWith("!");
     const written = negated ? entry.slice(1) : entry;
-    if (written.startsWith("/")) return { pattern: written.slice(1), negated, written };
-    if (written.startsWith("./") || written.startsWith("../")) {
-      const joined = importerDir === "" ? written : `${importerDir}/${written}`;
-      if (climbsAboveRoot(joined)) {
-        throw new ImportMetaGlobError(importer, `import.meta.glob pattern ${JSON.stringify(entry)} leaves the project root`);
-      }
-      return { pattern: normalizeProjectPath(joined), negated, written };
+    let joined: string;
+    if (written.startsWith("/")) {
+      joined = written.slice(1);
+    } else if (written.startsWith("./") || written.startsWith("../")) {
+      joined = importerDir === "" ? written : `${importerDir}/${written}`;
+    } else {
+      throw new ImportMetaGlobError(
+        importer,
+        `import.meta.glob pattern ${JSON.stringify(entry)} must start with "/", "./" or "../"`,
+      );
     }
-    throw new ImportMetaGlobError(
-      importer,
-      `import.meta.glob pattern ${JSON.stringify(entry)} must start with "/", "./" or "../"`,
-    );
+    // An exclusion out there can never apply, so only an included pattern is refused.
+    if (!negated && climbsAboveRoot(joined)) {
+      throw new ImportMetaGlobError(importer, `import.meta.glob pattern ${JSON.stringify(entry)} leaves the project root`);
+    }
+    return { pattern: normalizeProjectPath(joined), negated };
   });
 }
 
@@ -291,7 +301,12 @@ function callAt(code: string, start: number, pattern: RegExp, file: string): Cal
   const match = callee.exec(code);
   if (match === null) throw new Error(`[pletivo] no call starts at offset ${start} of ${file}`);
   let at = skipTrivia(code, start + match[0].length);
-  if (code[at] === "<") at = skipTrivia(code, skipTypeArguments(code, at));
+  if (code[at] === "<") {
+    const end = skipTypeArguments(code, at);
+    // Unclosed means the scan misread them; skipping the call would leave it to fail at run time.
+    if (end === -1) throw new ImportMetaGlobError(file, `${match[0]}: its type arguments could not be read`);
+    at = skipTrivia(code, end);
+  }
   if (code[at] !== "(") return null;
   const close = closingParen(code, at);
   if (close === -1) throw new ImportMetaGlobError(file, `${match[0]}(…) is not closed`);
@@ -315,14 +330,13 @@ function callAt(code: string, start: number, pattern: RegExp, file: string): Cal
   };
 }
 
-/** Past whitespace and comments. */
 function skipTrivia(code: string, at: number): number {
   while (at < code.length) {
     if (/\s/.test(code[at] ?? "")) {
       at++;
     } else if (code.startsWith("//", at)) {
-      const newline = code.indexOf("\n", at);
-      at = newline === -1 ? code.length : newline;
+      const newline = code.slice(at).search(/[\n\r\u2028\u2029]/);
+      at = newline === -1 ? code.length : at + newline;
     } else if (code.startsWith("/*", at)) {
       const end = code.indexOf("*/", at + 2);
       at = end === -1 ? code.length : end + 2;
@@ -333,19 +347,23 @@ function skipTrivia(code: string, at: number): number {
   return at;
 }
 
-/** Past the `>` closing the type arguments that open at `at`; a `=>` or a string inside is not one. */
+/**
+ * Past the `>` closing the type arguments that open at `at`; a `=>`, a string or a comment
+ * inside is not one. -1 if they do not close.
+ */
 function skipTypeArguments(code: string, at: number): number {
   let depth = 0;
   for (let i = at; i < code.length; i++) {
     const char = code[i];
     if (char === "'" || char === '"' || char === "`") i = endOfQuoted(code, i, char);
+    else if (char === "/" && (code[i + 1] === "/" || code[i + 1] === "*")) i = skipTrivia(code, i) - 1;
     else if (char === "<") depth++;
     else if (char === ">" && code[i - 1] !== "=") {
       depth--;
       if (depth === 0) return i + 1;
     }
   }
-  return code.length;
+  return -1;
 }
 
 /** The `)` closing the `(` at `open`, skipping strings, templates and comments; -1 if none. */

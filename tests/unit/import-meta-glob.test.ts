@@ -51,8 +51,8 @@ describe("import.meta.glob, compiled", () => {
         `import * as __pletivo_glob_0_1 from "../data/b.ts";\n` +
         `import * as __pletivo_glob_1_0 from "../data/a.ts";\n` +
         `import * as __pletivo_glob_1_1 from "../data/b.ts";\n` +
-        `export const abs = ({"/src/data/a.ts": __pletivo_glob_0_0, "/src/data/b.ts": __pletivo_glob_0_1});\n` +
-        `export const rel = ({"../data/a.ts": __pletivo_glob_1_0["default"], "../data/b.ts": __pletivo_glob_1_1["default"]});\n`,
+        `export const abs = /* #__PURE__ */ Object.assign({"/src/data/a.ts": __pletivo_glob_0_0, "/src/data/b.ts": __pletivo_glob_0_1});\n` +
+        `export const rel = /* #__PURE__ */ Object.assign({"../data/a.ts": __pletivo_glob_1_0["default"], "../data/b.ts": __pletivo_glob_1_1["default"]});\n`,
     );
   });
 
@@ -64,7 +64,7 @@ describe("import.meta.glob, compiled", () => {
     const expanded = expandImportMetaGlobs(code, globs, "src/x.ts", ["src/x.ts", "src/y.ts", "src/skip.ts", "src/.hidden.ts"]);
     expect(expanded.specifiers).toEqual(["./y.ts?raw"]);
     expect(expanded.code).toBe(
-      `export const pages = ({"./y.ts": () => import("./y.ts?raw").then((module) => module["default"])});\n`,
+      `export const pages = /* #__PURE__ */ Object.assign({"./y.ts": () => import("./y.ts?raw").then((module) => module["default"])});\n`,
     );
   });
 
@@ -82,6 +82,19 @@ describe("import.meta.glob, compiled", () => {
     expect(expandImportMetaGlobs(code, globs, "src/x.ts", files).specifiers).toEqual(["./data/a.ts", "../node_modules/pkg/i.ts"]);
   });
 
+  test("node_modules is ignored below the common base of all included patterns, as Vite does", () => {
+    const { code, globs } = extractImportMetaGlobs(`import.meta.glob(["/node_modules/pkg/*.md", "/src/*.md"]);\n`, "src/x.ts");
+    const files = ["node_modules/pkg/a.md", "src/b.md"];
+    expect(expandImportMetaGlobs(code, globs, "src/x.ts", files).specifiers).toEqual(["./b.md"]);
+  });
+
+  test("a line without a semicolon before a bare call is not called with the expansion", () => {
+    const { code, globs } = extractImportMetaGlobs(`const tag = String("x")\nimport.meta.glob("./*.ts", { eager: true })\nexport const out = tag;\n`, "src/x.ts");
+    const expanded = expandImportMetaGlobs(code, globs, "src/x.ts", ["src/y.ts"]).code.replace(/^import .*\n/, "const __pletivo_glob_0_0 = 1;\n");
+    const run = new Function(`${expanded.replace("export const out", "const out")}\nreturn out;`);
+    expect(run()).toBe("x");
+  });
+
   test("a call that is an arrow function's body still returns the object", () => {
     const { code, globs } = extractImportMetaGlobs(`export const load = () => import.meta.glob("./*.ts", { eager: true });\n`, "src/x.ts");
     const expanded = expandImportMetaGlobs(code, globs, "src/x.ts", ["src/y.ts"]).code.replace(/^import .*\n/, "const __pletivo_glob_0_0 = 1;\n");
@@ -89,11 +102,17 @@ describe("import.meta.glob, compiled", () => {
     expect(run()).toEqual({ "./y.ts": 1 });
   });
 
-  test("a pattern climbing above the project root is refused by name", () => {
-    const { code, globs } = extractImportMetaGlobs(`import.meta.glob("../../../x/*.md");\n`, "src/pages/x.ts");
-    expect(() => expandImportMetaGlobs(code, globs, "src/pages/x.ts", ["x/a.md"])).toThrow(
+  test("an included pattern climbing above the project root is refused by name", () => {
+    const expand = (call: string) => {
+      const { code, globs } = extractImportMetaGlobs(`${call};\n`, "src/pages/x.ts");
+      return expandImportMetaGlobs(code, globs, "src/pages/x.ts", ["x/a.md", "src/pages/a.md"]).specifiers;
+    };
+    expect(() => expand(`import.meta.glob("../../../x/*.md")`)).toThrow(
       /src\/pages\/x\.ts.*"\.\.\/\.\.\/\.\.\/x\/\*\.md" leaves the project root/,
     );
+    expect(() => expand(`import.meta.glob("/../outside/*.md")`)).toThrow(/"\/\.\.\/outside\/\*\.md" leaves the project root/);
+    // An exclusion out there excludes nothing, as in Vite.
+    expect(expand(`import.meta.glob(["./*.md", "!../../../x.md"])`)).toEqual(["./a.md"]);
   });
 
   test("keys are importer-relative only when every pattern is, and matches come in path order", () => {
@@ -153,6 +172,21 @@ describe("import.meta.glob, from the source as written", () => {
     const source = `const x = import.meta.glob /* typed below */ <Mod>\n  // matches\n  ("./a/*.ts");\n`;
     const { code } = extractImportMetaGlobs(source, "src/x.ts", startsOf(source, IMPORT_META_GLOB_PATTERN));
     expect(code).toBe("const x = __pletivo_import_meta_glob_0__;\n");
+    const crOnly = `const x = import.meta.glob // matches\r("./a/*.ts");\r`;
+    expect(extractImportMetaGlobs(crOnly, "src/x.ts", startsOf(crOnly, IMPORT_META_GLOB_PATTERN)).code).toBe(
+      "const x = __pletivo_import_meta_glob_0__;\r",
+    );
+  });
+
+  test("a comment inside the type arguments is skipped, and type arguments that do not close are named", () => {
+    const source = `const x = import.meta.glob<{ /* it's > */ a: 1 }>("./a/*.ts");\n`;
+    expect(extractImportMetaGlobs(source, "src/x.ts", startsOf(source, IMPORT_META_GLOB_PATTERN)).code).toBe(
+      "const x = __pletivo_import_meta_glob_0__;\n",
+    );
+    const unclosed = `const x = import.meta.glob<{ a: "1 }>("./a/*.ts");\n`;
+    expect(() => extractImportMetaGlobs(unclosed, "src/x.ts", startsOf(unclosed, IMPORT_META_GLOB_PATTERN))).toThrow(
+      /src\/x\.ts.*its type arguments could not be read/,
+    );
   });
 
   test("a string holding > inside the type arguments does not end them", () => {
