@@ -6,58 +6,23 @@
 
 import type { AstroConfig } from "@pletivo/core/astro-host/types";
 import { IMPORT_META_ENV_GLOBAL } from "@pletivo/core/import-meta-env";
+import { codeOccurrences, type SourceLoader } from "./code-occurrences";
 
 /** Falls back to Bun's own value where nothing installed it, e.g. a container render. */
 const REPLACEMENT = `(globalThis.${IMPORT_META_ENV_GLOBAL} ?? process.env)`;
 
 const OCCURRENCE = /\bimport\s*\.\s*meta\s*\.\s*env\b/g;
-const PLACEHOLDER_PREFIX = "__pletivo_import_meta_env_";
 
-export type SourceLoader = "ts" | "tsx" | "js" | "jsx";
-
-/**
- * Rewrites the `import.meta.env` expressions in `code`, leaving strings, templates,
- * comments and JSX text alone. Each textual occurrence gets a numbered placeholder
- * identifier; Bun's transpiler `define` renames only the ones that are expressions, which
- * tells which to rewrite. The source is patched in place, so JSX, types and line numbers
- * stay for the loader that compiles it next.
- */
+/** Rewrites the `import.meta.env` expressions in `code`, leaving strings, templates, comments and JSX text alone. */
 export function substituteImportMetaEnv(code: string, loader: SourceLoader): string {
-  const occurrences = [...code.matchAll(OCCURRENCE)];
-  if (occurrences.length === 0) return code;
-
-  // Salted when the source already holds the prefix, so its own text cannot match a placeholder.
-  const prefix = code.includes(PLACEHOLDER_PREFIX)
-    ? `${PLACEHOLDER_PREFIX}${crypto.randomUUID().replaceAll("-", "")}_`
-    : PLACEHOLDER_PREFIX;
-  const placeholder = (i: number) => `${prefix}${i}__`;
-  const definedPlaceholder = (i: number) => `${prefix}code_${i}__`;
-
-  let marked = "";
-  let last = 0;
-  const define: Record<string, string> = {};
-  occurrences.forEach((match, i) => {
-    marked += code.slice(last, match.index) + placeholder(i);
-    last = match.index + match[0].length;
-    define[placeholder(i)] = definedPlaceholder(i);
-  });
-  marked += code.slice(last);
-
-  let compiled: string;
-  try {
-    compiled = new Bun.Transpiler({ loader, define }).transformSync(marked);
-  } catch {
-    // Unparseable: leave it to the loader, which reports the error against the real file.
-    return code;
-  }
-
+  const occurrences = codeOccurrences(code, OCCURRENCE, loader);
+  if (occurrences === null || occurrences.length === 0) return code;
   let result = "";
-  last = 0;
-  occurrences.forEach((match, i) => {
-    const isCode = compiled.includes(definedPlaceholder(i));
-    result += code.slice(last, match.index) + (isCode ? REPLACEMENT : match[0]);
+  let last = 0;
+  for (const match of occurrences) {
+    result += code.slice(last, match.index) + REPLACEMENT;
     last = match.index + match[0].length;
-  });
+  }
   return result + code.slice(last);
 }
 

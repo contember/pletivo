@@ -1,9 +1,9 @@
 import type { ModuleId } from "@pletivo/core/artifact";
 import { cssImports, tailwindModuleRefs } from "@pletivo/core/css-imports";
+import { expandImportMetaGlobs, ImportMetaGlobError } from "@pletivo/core/import-meta-glob";
 import type { CompiledFile } from "../compile-cache.ts";
 import { HOST_ALIASES } from "../host-aliases.ts";
 import { rewriteImports } from "../rewrite-imports.ts";
-import { expandImportMetaGlobs } from "./import-meta-glob.ts";
 import type { ImportResolver } from "./resolve.ts";
 import {
   UnsupportedFileError,
@@ -28,7 +28,7 @@ export async function linkModule(
   const written = entry.code ?? entry.source;
   const globbed = entry.globs.length === 0
     ? { code: written, specifiers: [] }
-    : expandImportMetaGlobs(written, entry.globs, module.compilePath, [...walk.projectPaths(), ...resolver.assetSources()]);
+    : expandGlobs(written, entry, module, [...walk.projectPaths(), ...resolver.assetSources()]);
   const bySpecifier = new Map<string, ResolutionUse>();
   for (const specifier of [...entry.specifiers, ...globbed.specifiers]) {
     let use = bySpecifier.get(specifier);
@@ -137,4 +137,18 @@ function compilerString(value: string): string {
     .replace(/\n/g, "\\n")
     .replace(/\u2028/g, "\\u2028")
     .replace(/\u2029/g, "\\u2029")}'`;
+}
+
+function expandGlobs(
+  written: string,
+  entry: CompiledFile,
+  module: SourceModule,
+  candidates: readonly string[],
+): { code: string; specifiers: string[] } {
+  try {
+    return expandImportMetaGlobs(written, entry.globs, module.compilePath, candidates);
+  } catch (error) {
+    if (error instanceof ImportMetaGlobError) throw new UnsupportedFileError(error.file, error.reason);
+    throw error;
+  }
 }

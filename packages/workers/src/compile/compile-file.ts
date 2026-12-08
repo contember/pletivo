@@ -4,6 +4,7 @@ import type { ScopedStyleStrategy } from "@pletivo/core/astro-host/scoped-style"
 import type { ArtifactTrailingSlash } from "@pletivo/core/artifact";
 import { normalizeRootRelativeFilename } from "@pletivo/core/astro-host/compile-options";
 import { inlineCssImports } from "@pletivo/core/css-inline-imports";
+import { extractImportMetaGlobs, ImportMetaGlobError, rewriteAstroGlobs } from "@pletivo/core/import-meta-glob";
 import { markdownModule } from "@pletivo/core/content/markdown-module";
 import { foreignJsxMessage, frameworkOfJsxImportSource, jsxImportSourcePragma } from "@pletivo/core/framework-jsx";
 import { FRAMEWORK_RENDERERS_UNSUPPORTED } from "@pletivo/runtime/framework-components";
@@ -12,7 +13,6 @@ import type { CompileCache, CompiledFile } from "../compile-cache.ts";
 import { IMPORT_META_ENV_GLOBAL } from "../env.ts";
 import type { ProjectFiles } from "../project-store.ts";
 import { collectImports, resolveSpecifier } from "../rewrite-imports.ts";
-import { extractImportMetaGlobs } from "./import-meta-glob.ts";
 import { stripTypes, TranspileError } from "../transpile.ts";
 import { COMPILED, type ModuleKind } from "./module-kind.ts";
 import { MARKDOWN_SPECIFIER } from "../host-aliases.ts";
@@ -302,7 +302,7 @@ function fileEntry(
   scripts: readonly (string | null)[],
   file: string,
 ): CompiledFile {
-  const { code: text, globs } = extractImportMetaGlobs(compiled, file);
+  const { code: text, globs } = importMetaGlobs(kind === "astro" ? rewriteAstroGlobs(compiled, file) : compiled, file);
   const substituted = substituteImportMetaEnv(text);
   const { specifiers, importedNames } = collectImports(text);
   return {
@@ -324,6 +324,15 @@ function fileEntry(
     componentPaths: [],
     styleImports: {},
   };
+}
+
+function importMetaGlobs(code: string, file: string): ReturnType<typeof extractImportMetaGlobs> {
+  try {
+    return extractImportMetaGlobs(code, file);
+  } catch (error) {
+    if (error instanceof ImportMetaGlobError) throw new UnsupportedFileError(error.file, error.reason);
+    throw error;
+  }
 }
 
 /**

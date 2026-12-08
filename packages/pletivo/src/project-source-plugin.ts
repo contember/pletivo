@@ -3,6 +3,7 @@
  * transform hook for these extensions, so this `onLoad` is the only place to:
  *
  * - substitute `import.meta.env` with Astro's values, as `.astro` and `.mdx` get it;
+ * - expand `import.meta.glob` (`import-meta-glob.ts`), as `.astro` and `.mdx` get it;
  * - compile files a framework renderer's compiler owns: `.jsx`/`.tsx`, Svelte's
  *   `.svelte.js`/`.svelte.ts` (see `configureProjectCompilers`);
  * - run `applyDevCacheBust` in dev, so the cache-bust chain does not break one hop
@@ -18,7 +19,9 @@ import path from "path";
 import { applyDevCacheBust, getDevVersion, stripQuery } from "@pletivo/core/dev-cache";
 import { escapeRegex } from "@pletivo/core/escape-regex";
 import { offeredSuffix, type FrameworkCompiler } from "@pletivo/core/framework-compile/types";
-import { substituteImportMetaEnv, type SourceLoader } from "./import-meta-env";
+import type { SourceLoader } from "./code-occurrences";
+import { substituteImportMetaEnv } from "./import-meta-env";
+import { expandModuleGlobs } from "./import-meta-glob";
 
 const registeredScopes = new Set<string>();
 
@@ -92,7 +95,8 @@ export async function registerProjectSourcePlugin(
 
         const ext = path.extname(cleanPath).toLowerCase();
         const loader = LOADER_FOR_EXT[ext] ?? "ts";
-        const source = substituteImportMetaEnv(await Bun.file(cleanPath).text(), loader);
+        const written = substituteImportMetaEnv(await Bun.file(cleanPath).text(), loader);
+        const source = expandModuleGlobs(written, cleanPath, loader, false)?.code ?? written;
         const compiled = await compileProjectFile(source, cleanPath);
         return {
           contents: applyDevCacheBust(compiled?.code ?? source, getDevVersion()),

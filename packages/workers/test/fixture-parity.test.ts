@@ -91,10 +91,13 @@ describe("byte parity with pletivo build", () => {
       // Pages inside a layout named relatively, from the project root and as a package (it
       // reaches the isolate only if prepare vendors it), with its scoped style and its
       // component's; an .astro page importing a non-route .md whose layout is another
-      // package component; and one page with no layout. An imported stylesheet and a
-      // hoisted script are delivered differently by design (docs/todos/016).
-      expect(output).toContain("5/5 byte-identical");
-      expect(output).toContain("= 5 enumerated path(s)");
+      // package component; a page that reaches such a .md only through import.meta.glob,
+      // so only prepare's glob edges vendor its layout; one whose Astro.glob sits in the
+      // template, below the frontmatter; and one page with no layout. An
+      // imported stylesheet and a hoisted script are delivered differently by design
+      // (docs/todos/016).
+      expect(output).toContain("7/7 byte-identical");
+      expect(output).toContain("= 7 enumerated path(s)");
       expect(ok).toBe(true);
     },
     60_000,
@@ -317,6 +320,16 @@ describe("byte parity with pletivo build", () => {
     "a <style> @import is inlined and scoped as the build does it",
     async () => {
       const { ok, output } = await localParity("tests/fixture-astro-style-import");
+      expect(output).toContain("1/1 byte-identical");
+      expect(ok).toBe(true);
+    },
+    60_000,
+  );
+
+  test(
+    "import.meta.glob and Astro.glob expand as the build expands them",
+    async () => {
+      const { ok, output } = await localParity("tests/fixture-astro-import-meta-glob");
       expect(output).toContain("1/1 byte-identical");
       expect(ok).toBe(true);
     },

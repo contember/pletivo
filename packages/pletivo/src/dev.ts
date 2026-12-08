@@ -24,6 +24,7 @@ import { configureMarkdown, resolveMarkdownOptions } from "@pletivo/core/content
 import { assertPageLayoutSupported } from "./markdown-page";
 import { registerMdxPlugin, configureMdx, resolveMdxOptions } from "./mdx-plugin";
 import { configureMdModules, registerMdPlugin } from "./md-plugin";
+import { configureImportMetaGlob } from "./import-meta-glob";
 import {
   initAstroHost,
   dispatchMiddlewares,
@@ -241,6 +242,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
   configureMdx(resolveMdxOptions(config, astroHost?.config));
   const markdownOptions = resolveMarkdownOptions(astroHost?.config);
   configureMarkdown(astroHost ? await withAstroMarkdownDefaults(astroHost.config, markdownOptions) : markdownOptions);
+  configureImportMetaGlob(projectRoot);
   configureMdModules(projectRoot, config.base, astroHost?.config.trailingSlash, astroHost !== null);
   configureJsImportedCss(projectRoot, config.srcDir);
   // Before any project module loads: the renderers decide how its framework components compile.

@@ -260,6 +260,31 @@ describe("e2e incremental rebuild", () => {
 		expect(await fs.readFile(path.join(projectRoot, "dist", "soon", "index.html"), "utf8")).toMatch(/\.soon:where\(\.astro-\w+\)\{color:red\}/);
 	});
 
+	it("re-renders a page whose import.meta.glob gains, loses or changes a match, and only it", async () => {
+		await write("src/notes/a.ts", `export default "note A";\n`);
+		await write(
+			"src/pages/notes.astro",
+			`---\nconst notes = Object.values(import.meta.glob("../notes/*.ts", { eager: true, import: "default" }));\n---\n<html><head><title>Notes</title></head><body><p>{notes.join("|")}</p></body></html>\n`,
+		);
+		expect(runBuild().status).toBe(0);
+		expect(runBuild().stdout).toMatch(/0 rendered \+ 3 cached/);
+		const notes = () => fs.readFile(path.join(projectRoot, "dist", "notes", "index.html"), "utf8");
+
+		await write("src/notes/b.ts", `export default "note B";\n`);
+		const added = runBuild();
+		expect(added.status).toBe(0);
+		expect(added.stdout).toMatch(/1 rendered \+ 2 cached/);
+		expect(await notes()).toContain("<p>note A|note B</p>");
+
+		await write("src/notes/a.ts", `export default "note A2";\n`);
+		expect(runBuild().stdout).toMatch(/1 rendered \+ 2 cached/);
+		expect(await notes()).toContain("<p>note A2|note B</p>");
+
+		await fs.rm(path.join(projectRoot, "src/notes/b.ts"));
+		expect(runBuild().stdout).toMatch(/1 rendered \+ 2 cached/);
+		expect(await notes()).toContain("<p>note A2</p>");
+	});
+
 	it("--clean wipes the cache and forces every page to re-render", async () => {
 		expect(runBuild().status).toBe(0);
 		expect(runBuild().stdout).toMatch(/2 cached/);

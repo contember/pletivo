@@ -17,6 +17,7 @@ import { fileURLToPath } from "url";
 import { applyDevCacheBust, getDevVersion, stripQuery } from "@pletivo/core/dev-cache";
 import type { PletivoConfig } from "./config";
 import { substituteImportMetaEnv } from "./import-meta-env";
+import { expandModuleGlobs } from "./import-meta-glob";
 import type { AstroIntegration } from "@pletivo/core/astro-host/types";
 import { astroMarkdownSettings, type AstroMarkdownConfig } from "@pletivo/core/content/markdown";
 import {
@@ -312,7 +313,9 @@ export async function compileMdx(source: string, filePath: string): Promise<stri
   // In dev mode, append version query to .astro and .json imports for
   // cache busting (same as the astro plugin does for its own output).
   // JSON needs this too so translation dictionaries reload on edit.
-  const code = applyDevCacheBust(substituteImportMetaEnv(compiled.code, "js"), getDevVersion());
+  const substituted = substituteImportMetaEnv(compiled.code, "js");
+  const globbed = expandModuleGlobs(substituted, filePath, "js", false)?.code ?? substituted;
+  const code = applyDevCacheBust(globbed, getDevVersion());
   // Absolute paths, so the imports resolve even when pletivo is run from source.
   return mdxModule(code, compiled.exportsComponents, {
     astro: astro !== undefined,

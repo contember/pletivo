@@ -1,6 +1,6 @@
 /**
  * A project path with separators and dot segments normalized, as a file-map key.
- * Its own module because the isolate entry bundles it too.
+ * Its own module because the Workers isolate entry bundles it too.
  */
 export function normalizeProjectPath(path: string): string {
   const normalized: string[] = [];

@@ -90,6 +90,8 @@ export interface AstroGlobal {
    * collected and discarded (a file has no headers).
    */
   response: AstroResponse;
+  /** Astro's deprecated `Astro.glob`; the compile step hands it `import.meta.glob(pattern)`. */
+  glob: typeof astroGlob;
   /** Per-render scratch state. Always starts empty — no middleware runs. */
   locals: Record<string, unknown>;
   /**
@@ -429,6 +431,7 @@ function makeResult(pageContext: PageContext = {}): AstroResult {
         cookies,
         redirect,
         rewrite,
+        glob: astroGlob,
         // Astro errors when a prerendered page reads this, and pletivo
         // prerenders everything — so it only resolves in dev, where a real
         // request exists. A getter, so merely rendering a page that never
@@ -649,9 +652,34 @@ export function createSvgComponent(
   return Object.assign(Component, meta);
 }
 
-/** No-op at runtime; exists so generated modules can do `const $$Astro = $$createAstro();` */
-export function createAstro(_site?: string): Record<string, unknown> {
-  return {};
+/** The module-level `$$Astro`, which `getStaticPaths` sees as `Astro`: only `Astro.glob` is on it. */
+export function createAstro(_site?: string): { glob: typeof astroGlob } {
+  return { glob: astroGlob };
+}
+
+/**
+ * Astro's `Astro.glob`: the compile step rewrote `Astro.glob(pattern)` to
+ * `Astro.glob(import.meta.glob(pattern), () => pattern)`, so every match loads here.
+ * A string means the rewrite did not run: the call is outside an `.astro` file.
+ */
+export function astroGlob(matches: unknown, pattern?: () => string): Promise<unknown[]> {
+  console.warn(
+    "Astro.glob is deprecated and will be removed in a future major version of Astro.\n" +
+      "Use import.meta.glob instead: https://vitejs.dev/guide/features.html#glob-import",
+  );
+  if (typeof matches === "string") {
+    const written = JSON.stringify(matches);
+    throw new Error(
+      `\`Astro.glob(${written})\` can only be used in \`.astro\` files. ` +
+        `\`import.meta.glob(${written})\` can be used instead to achieve a similar result.`,
+    );
+  }
+  const loaders = typeof matches === "object" && matches !== null ? Object.values(matches) : [];
+  if (loaders.length === 0) {
+    const written = pattern === undefined ? JSON.stringify(matches) : JSON.stringify(pattern());
+    throw new Error(`\`Astro.glob(${written})\` did not return any matching files.`);
+  }
+  return Promise.all(loaders.map((load) => (typeof load === "function" ? load() : load)));
 }
 
 // ── renderComponent ─────────────────────────────────────────────────

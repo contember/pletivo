@@ -18,7 +18,7 @@ import {
   type CssAssetRef,
 } from "@pletivo/core/css-asset-urls";
 import { md5Hex } from "@pletivo/core/md5";
-import { normalizeProjectPath } from "./project-path.ts";
+import { normalizeProjectPath } from "@pletivo/core/project-path";
 import type { ProjectFiles } from "./project-store.ts";
 
 /** Where `pletivo build` writes a `url()` target, under base path `/`. */

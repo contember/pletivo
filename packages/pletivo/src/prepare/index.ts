@@ -29,6 +29,7 @@ import { bundlePageScripts } from "../astro-host/page-scripts";
 import { freezeViteVirtualModule } from "../astro-host/vite-plugins";
 import { loadConfig, type PletivoConfig } from "../config";
 import { collectionsOptionsFor } from "../content/collection";
+import { expandGlobs } from "../import-meta-glob";
 import { registerMdxPlugin } from "../mdx-plugin";
 import { PrepareError, prepareFailure, type PrepareDiagnostic } from "./error";
 import { readProjectInputs } from "./inputs";
@@ -37,13 +38,14 @@ import { prepareMdx } from "./mdx";
 import { bundleOnlyFiles, prepareIslandClients, prepareIslands, type AstroHydrations } from "./islands";
 import { freezeRouting, type FrozenRouting } from "./routing";
 import { compareStrings } from "@pletivo/core/compare-strings";
+import { ImportMetaGlobError } from "@pletivo/core/import-meta-glob";
 import { astroMarkdownSettings } from "@pletivo/core/content/markdown";
 import { markdownLayoutOf } from "@pletivo/core/content/markdown-module";
 import { isRouteFile } from "@pletivo/core/router";
 import { isInsideRoot, normalizePath } from "./paths";
 import { astroSourceFacts } from "./scripts";
 import { prepareModuleGraph, type MarkdownLayoutImport, type PreparedGraph, type ProjectImportSource } from "./vendor";
-import { classifySpecifier } from "./scan";
+import { classifySpecifier, importableSource } from "./scan";
 
 export { PrepareError, type PrepareDiagnostic } from "./error";
 
@@ -91,7 +93,7 @@ export async function prepare(root: string, options: PrepareOptions = {}): Promi
     (await filesOutsideSrcDir(projectRoot, srcDir, "**/*.mdx")).map(async (file) => ({ file, source: await Bun.file(file).text() })),
   );
   const mdx = await prepareMdx(projectConfig, host?.config, projectSources, outsideMdx);
-  const sources = mdx.sources;
+  const sources = mdx.sources.map((source) => withGlobSpecifiers(projectRoot, source));
   const pluginModules = [
     ...(markdown.config === null ? [] : [...markdown.config.remarkPlugins, ...markdown.config.rehypePlugins]),
     ...(mdx.config === null ? [] : [...mdx.config.remarkPlugins, ...mdx.config.rehypePlugins]),
@@ -283,9 +285,26 @@ async function readSources(root: string, srcDir: string): Promise<ProjectImportS
       ...(facts !== null && facts.scripts.length > 0 ? { scripts: facts.scripts } : {}),
       ...(facts !== null && facts.hydrated.length > 0 ? { hydrated: facts.hydrated } : {}),
       ...(markdownLayout === null ? {} : { markdownLayout }),
+      ...(facts === null ? {} : { astroModule: facts.code }),
     });
   }
   return sources.sort((left, right) => compareStrings(left.id, right.id));
+}
+
+/** `source` with what its globs import, as the hosts expand them over the project's files. */
+function withGlobSpecifiers(projectRoot: string, source: ProjectImportSource): ProjectImportSource {
+  const code = source.compiled ?? source.astroModule ?? importableSource(source.file, source.source);
+  if (code === null) return source;
+  const extension = path.extname(source.file);
+  const loader = source.compiled !== undefined ? "js" : extension === ".tsx" || extension === ".jsx" ? "tsx" : "ts";
+  let specifiers: string[];
+  try {
+    specifiers = expandGlobs(code, source.file, loader, projectRoot, extension === ".astro")?.specifiers ?? [];
+  } catch (error) {
+    if (error instanceof ImportMetaGlobError) throw prepareFailure(normalizePath(path.relative(projectRoot, source.file)), "import.meta.glob", error.reason);
+    throw error;
+  }
+  return specifiers.length === 0 ? source : { ...source, globSpecifiers: specifiers };
 }
 
 /**

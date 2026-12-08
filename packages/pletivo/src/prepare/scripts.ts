@@ -16,6 +16,8 @@ export interface AstroSourceFacts {
    * the import as written, made absolute. Its island URL hashes that spelling.
    */
   hydrated: AstroIslandComponent[];
+  /** The module the file compiles to, template included, as the Bun host compiles it. */
+  code: string;
 }
 
 export async function astroSourceFacts(file: string, source: string): Promise<AstroSourceFacts> {
@@ -37,7 +39,7 @@ export async function astroSourceFacts(file: string, source: string): Promise<As
     componentPath: decodeURI(component.resolvedPath),
     exportName: component.exportName,
   }));
-  return { scripts, hydrated };
+  return { scripts, hydrated, code: result.code };
 }
 
 /** The processed `<script>` blocks of an `.astro` file: what Astro bundles for the browser. */

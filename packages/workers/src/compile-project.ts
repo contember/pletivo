@@ -3,7 +3,7 @@
  * Every module the isolate sees is compiled here; workerd has no `eval`. See `compile/`.
  */
 
-import { normalizeProjectPath } from "./project-path.ts";
+import { normalizeProjectPath } from "@pletivo/core/project-path";
 import type { AstroCompiler } from "./astro-compiler.ts";
 import type { CompileCache } from "./compile-cache.ts";
 import { compileCached, type AstroCompileOptions } from "./compile/compile-file.ts";
