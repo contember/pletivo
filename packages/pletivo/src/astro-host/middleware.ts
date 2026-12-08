@@ -50,9 +50,10 @@ const warned = new Set<string>();
  * What `pletivo build` and `pletivo dev` print for each: the middleware is skipped, not run.
  * Each is named once per process, so dev can call this again whenever the set may have grown.
  */
-export function warnUnrunMiddleware(middleware: readonly ProjectMiddleware[]): void {
+export function warnUnrunMiddleware(projectRoot: string, middleware: readonly ProjectMiddleware[]): void {
   for (const entry of middleware) {
-    const key = JSON.stringify([entry.kind, entry.source, entry.entrypoint]);
+    // Keyed by project too: one process may build several, and each names its own.
+    const key = JSON.stringify([projectRoot, entry.kind, entry.source, entry.entrypoint]);
     if (warned.has(key)) continue;
     warned.add(key);
     const what = entry.kind === "file"

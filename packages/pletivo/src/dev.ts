@@ -269,7 +269,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
     if (recovered.length > 0) console.log(`  astro:config:setup recovered → ${recovered.join(", ")}`);
   }
   // Again on every file change and setup recovery: a new src/middleware or a recovered hook's addMiddleware().
-  const warnMiddleware = (): void => warnUnrunMiddleware(projectMiddleware(projectRoot, config.srcDir, astroHost?.addedMiddleware ?? null));
+  const warnMiddleware = (): void => warnUnrunMiddleware(projectRoot, projectMiddleware(projectRoot, config.srcDir, astroHost?.addedMiddleware ?? null));
   warnMiddleware();
   await wireAstroRenderers();
   {

@@ -10,7 +10,7 @@ import {
 const fixtureRoot = path.join(import.meta.dir, "__astro-setup-retry-fixture__");
 const markerPath = path.join(fixtureRoot, "marker.txt");
 
-// The hook registers all three kinds of side effect BEFORE it throws — that
+// The hook registers every kind of side effect BEFORE it throws — that
 // partial state is what a retry has to avoid duplicating.
 const CONFIG = `
 import { existsSync } from 'node:fs'
@@ -22,8 +22,9 @@ function flaky() {
   return {
     name: 'flaky',
     hooks: {
-      'astro:config:setup': ({ injectRoute, injectScript, updateConfig }) => {
+      'astro:config:setup': ({ injectRoute, injectScript, updateConfig, addMiddleware }) => {
         injectRoute({ pattern: '/robots.txt', entrypoint: './src/routes/robots.ts' })
+        addMiddleware({ order: 'pre', entrypoint: './src/middleware-flaky.ts' })
         injectScript('page', 'console.log("flaky")')
         updateConfig({ vite: { plugins: [{ name: 'flaky-vite-plugin' }] } })
         if (!existsSync(marker)) throw new Error('marker missing')
@@ -63,6 +64,7 @@ describe("astro:config:setup retry", () => {
   test("side effects registered before the throw are kept", () => {
     expect(host.injectedRoutes).toHaveLength(1);
     expect(host.injectedPageScripts).toHaveLength(1);
+    expect(host.addedMiddleware).toHaveLength(1);
     expect(pluginCount(host, "flaky-vite-plugin")).toBe(1);
   });
 
@@ -72,6 +74,7 @@ describe("astro:config:setup retry", () => {
     expect(host.setupErrors).toHaveLength(1);
     expect(host.injectedRoutes).toHaveLength(1);
     expect(host.injectedPageScripts).toHaveLength(1);
+    expect(host.addedMiddleware).toHaveLength(1);
     expect(pluginCount(host, "flaky-vite-plugin")).toBe(1);
   });
 
@@ -82,6 +85,7 @@ describe("astro:config:setup retry", () => {
     expect(host.setupErrors).toHaveLength(0);
     expect(host.injectedRoutes).toHaveLength(1);
     expect(host.injectedPageScripts).toHaveLength(1);
+    expect(host.addedMiddleware).toHaveLength(1);
     expect(pluginCount(host, "flaky-vite-plugin")).toBe(1);
   });
 
