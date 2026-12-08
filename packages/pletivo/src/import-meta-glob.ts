@@ -43,9 +43,18 @@ export function configureImportMetaGlob(projectRoot: string): void {
   loaderProjectRoot = projectRoot;
 }
 
+/** Every glob base a loaded module listed, absolute: what dev watches for files joining a glob. */
+const loadedBases = new Set<string>();
+
+export function loadedGlobBases(): ReadonlySet<string> {
+  return loadedBases;
+}
+
 /** `expandGlobs` for a module a Bun loader is returning. */
 export function expandModuleGlobs(code: string, file: string, loader: SourceLoader, astro: boolean): GlobbedSource | null {
-  return expandGlobs(code, file, loader, loaderProjectRoot ?? process.cwd(), astro);
+  const globbed = expandGlobs(code, file, loader, loaderProjectRoot ?? process.cwd(), astro);
+  for (const base of globbed?.bases ?? []) loadedBases.add(base);
+  return globbed;
 }
 
 /**

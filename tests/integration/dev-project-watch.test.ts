@@ -1,0 +1,87 @@
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { startDevServer, type DevServer } from "../support/dev-server";
+
+/**
+ * Dev watches srcDir, and outside it whatever the loaded modules reach: a module imported from
+ * another project directory or from the root, and an `import.meta.glob` base there. An edit or
+ * an added file there re-renders the page, as one under srcDir does.
+ */
+
+// Past the 10 s a page is polled for, so a miss fails on the page it read.
+setDefaultTimeout(20_000);
+
+const runtime = path.resolve(import.meta.dir, "../../packages/runtime/src");
+
+let tmp: string;
+let root: string;
+let server: DevServer;
+
+beforeAll(async () => {
+  tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pletivo-dev-project-watch-")));
+  root = path.join(tmp, "project");
+  fs.mkdirSync(path.join(root, "src/pages"), { recursive: true });
+  fs.mkdirSync(path.join(root, "lib"));
+  fs.mkdirSync(path.join(root, "data"));
+  fs.writeFileSync(
+    path.join(root, "tsconfig.json"),
+    JSON.stringify({
+      compilerOptions: {
+        jsx: "react-jsx",
+        jsxImportSource: "pletivo",
+        paths: {
+          "pletivo/jsx-runtime": [path.join(runtime, "jsx-runtime.ts")],
+          "pletivo/jsx-dev-runtime": [path.join(runtime, "jsx-runtime.ts")],
+        },
+      },
+    }),
+  );
+  fs.writeFileSync(path.join(root, "lib/label.ts"), `export const label = "lib v1";\n`);
+  fs.writeFileSync(path.join(root, "site.ts"), `export const site = "site v1";\n`);
+  fs.writeFileSync(path.join(root, "data/a.json"), `{"name":"A"}`);
+  fs.writeFileSync(
+    path.join(root, "src/pages/index.tsx"),
+    `import { label } from "../../lib/label.ts";\n` +
+      `import { site } from "../../site.ts";\n` +
+      `const data = Object.values(import.meta.glob("/data/*.json", { eager: true, import: "name" }));\n` +
+      `export default function Page() { return <html><body><p>{label}|{site}|{data.join(",")}</p></body></html>; }\n`,
+  );
+  server = await startDevServer({ cwd: root, args: ["--no-restart"] });
+});
+
+afterAll(async () => {
+  await server?.stop();
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+/** Write `file`, then read the page until it shows `expected`; the last page read when it never does. */
+async function pageAfter(file: string, content: string, expected: string): Promise<string> {
+  fs.writeFileSync(path.join(root, file), content);
+  const deadline = Date.now() + 10_000;
+  let html = await (await fetch(server.url)).text();
+  while (!html.includes(expected) && Date.now() < deadline) {
+    await Bun.sleep(100);
+    html = await (await fetch(server.url)).text();
+  }
+  return html;
+}
+
+describe("pletivo dev, project files outside srcDir", () => {
+  test("the first render reads them", async () => {
+    expect(await (await fetch(server.url)).text()).toContain("<p>lib v1|site v1|A</p>");
+  });
+
+  test("an edit to a module imported from another project directory re-renders the page", async () => {
+    expect(await pageAfter("lib/label.ts", `export const label = "lib v2";\n`, "lib v2")).toContain("<p>lib v2|site v1|A</p>");
+  });
+
+  test("an edit to a module in the project root re-renders the page", async () => {
+    expect(await pageAfter("site.ts", `export const site = "site v2";\n`, "site v2")).toContain("<p>lib v2|site v2|A</p>");
+  });
+
+  test("a file added under a glob base outside srcDir joins the glob", async () => {
+    expect(await pageAfter("data/b.json", `{"name":"B"}`, "A,B")).toContain("<p>lib v2|site v2|A,B</p>");
+  });
+});
