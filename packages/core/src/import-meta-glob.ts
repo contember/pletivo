@@ -166,12 +166,30 @@ export function importMetaGlobBases(glob: Pick<ImportMetaGlob, "patterns">, impo
 }
 
 /**
+ * The bases of the included patterns that can match below their base directory (`**`, or a
+ * `/` after the first glob segment). A host watching for added files watches these recursively.
+ */
+export function importMetaGlobDeepBases(glob: Pick<ImportMetaGlob, "patterns">, importer: string): string[] {
+  const bases = new Set<string>();
+  for (const { pattern, negated } of projectPatterns(glob, importer)) {
+    if (negated) continue;
+    const base = patternBase(pattern);
+    const rest = base === "" ? pattern : pattern.slice(base.length + 1);
+    if (rest.includes("/") || rest.includes("**")) bases.add(base);
+  }
+  return [...bases];
+}
+
+/**
  * Whether a dot entry named `name` can lie on a match's path. Vite enters no other: `*` and `**`
  * skip them, so only a pattern segment that names one (`.hidden.ts`, `.*`) reaches it.
  */
 export function importMetaGlobNamesDotEntry(glob: Pick<ImportMetaGlob, "patterns">, importer: string): (name: string) => boolean {
-  const segments = projectPatterns(glob, importer)
-    .filter(({ negated }) => !negated)
+  const included = projectPatterns(glob, importer).filter(({ negated }) => !negated);
+  // A brace holding a `/` (`{.cfg/a,b}`) has no segments to split; listing every dot entry is
+  // a superset, which the match itself narrows down.
+  if (included.some(({ pattern }) => /\{[^}]*\/[^}]*\}/.test(pattern))) return () => true;
+  const segments = included
     .flatMap(({ pattern }) => pattern.split("/"))
     .filter((segment) => segment !== "**")
     .map((segment) => picomatch(segment, MATCH_OPTIONS));
@@ -376,7 +394,7 @@ function withoutConstAssertions(text: string): string {
     } else if (char === "/" && (text[i + 1] === "/" || text[i + 1] === "*")) {
       i = skipTrivia(text, i) - 1;
     } else if (char === "a" && !/[\w$]/.test(text[i - 1] ?? "")) {
-      const assertion = /^as\s+const(?![\w$])/.exec(text.slice(i));
+      const assertion = /^as(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n\r\u2028\u2029]*)+const(?![\w$])/.exec(text.slice(i));
       if (assertion === null) continue;
       out += text.slice(from, i) + " ".repeat(assertion[0].length);
       i += assertion[0].length - 1;

@@ -45,6 +45,16 @@ describe("import.meta.glob on the Bun host, over the files on disk", () => {
     expect(globbed?.patterns).toEqual([["../data/[ab].ts", "../data/.hidden.ts", "../data/.cfg/*.ts"], ["/data/**/*.ts"]]);
   });
 
+  test("a dot entry named inside a brace that spans directories is listed", async () => {
+    for (const file of ["data/.cfg/d.ts", "data/lib/j.ts", "data/sub/.x/f.ts", "data/.other/o.ts"]) await write(file);
+    const importer = await write(
+      "src/x.ts",
+      `export const a = import.meta.glob("../data/{.cfg/d,lib/j}.ts");\nexport const b = import.meta.glob("../data/{sub/.x,lib}/*.ts");\n`,
+    );
+    const globbed = expandGlobs(await Bun.file(importer).text(), importer, "ts", root, false);
+    expect(globbed?.specifiers).toEqual(["../data/.cfg/d.ts", "../data/lib/j.ts", "../data/lib/j.ts", "../data/sub/.x/f.ts"]);
+  });
+
   test("options written with as const in TypeScript expand", async () => {
     await write("src/notes/a.ts");
     const importer = await write(

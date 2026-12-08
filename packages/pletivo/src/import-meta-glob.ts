@@ -14,6 +14,7 @@ import {
   extractImportMetaGlobs,
   IMPORT_META_GLOB_PATTERN,
   importMetaGlobBases,
+  importMetaGlobDeepBases,
   importMetaGlobMatches,
   importMetaGlobNamesDotEntry,
   rewriteAstroGlobs,
@@ -30,6 +31,8 @@ export interface GlobbedSource {
   files: string[];
   /** The directories the globs list, absolute: a file added there may join a glob. */
   bases: string[];
+  /** Those of `bases` a glob can match below, not only in: a file added deeper may join it. */
+  deepBases: string[];
   /** Each glob's patterns as written, which `globMatches` lists the matches of again. */
   patterns: string[][];
 }
@@ -43,17 +46,20 @@ export function configureImportMetaGlob(projectRoot: string): void {
   loaderProjectRoot = projectRoot;
 }
 
-/** Every glob base a loaded module listed, absolute: what dev watches for files joining a glob. */
-const loadedBases = new Set<string>();
+/** Every glob base a loaded module listed, absolute, and whether a glob matches below it. */
+const loadedBases = new Map<string, boolean>();
 
-export function loadedGlobBases(): ReadonlySet<string> {
+/** What dev watches for files joining a glob. */
+export function loadedGlobBases(): ReadonlyMap<string, boolean> {
   return loadedBases;
 }
 
 /** `expandGlobs` for a module a Bun loader is returning. */
 export function expandModuleGlobs(code: string, file: string, loader: SourceLoader, astro: boolean): GlobbedSource | null {
   const globbed = expandGlobs(code, file, loader, loaderProjectRoot ?? process.cwd(), astro);
-  for (const base of globbed?.bases ?? []) loadedBases.add(base);
+  for (const base of globbed?.bases ?? []) {
+    loadedBases.set(base, loadedBases.get(base) === true || globbed?.deepBases.includes(base) === true);
+  }
   return globbed;
 }
 
@@ -82,7 +88,7 @@ export function expandGlobs(
   if (calls === null) return null;
   const extracted = extractImportMetaGlobs(source, label, calls.map((match) => match.index));
   if (extracted.globs.length === 0) {
-    return source === code ? null : { code: source, specifiers: [], files: [], bases: [], patterns: [] };
+    return source === code ? null : { code: source, specifiers: [], files: [], bases: [], deepBases: [], patterns: [] };
   }
 
   if (!isInside(projectRoot, file)) {
@@ -93,11 +99,13 @@ export function expandGlobs(
   const expanded = expandImportMetaGlobs(extracted.code, extracted.globs, importer, candidates);
   const dir = path.dirname(file);
   const bases = new Set(extracted.globs.flatMap((glob) => importMetaGlobBases(glob, importer)));
+  const deepBases = new Set(extracted.globs.flatMap((glob) => importMetaGlobDeepBases(glob, importer)));
   return {
     code: expanded.code,
     specifiers: expanded.specifiers,
     files: [...new Set(expanded.specifiers.map((specifier) => path.resolve(dir, stripQuery(specifier))))],
     bases: [...bases].map((base) => path.join(projectRoot, base)),
+    deepBases: [...deepBases].map((base) => path.join(projectRoot, base)),
     patterns: extracted.globs.map((glob) => [...glob.patterns]),
   };
 }

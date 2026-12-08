@@ -147,6 +147,21 @@ describe("collectStaticDeps", () => {
 		expect([...deps].sort()).toEqual([entry, specific, viaBase].sort());
 	});
 
+	it("breaks a tsconfig alias prefix tie by the longer suffix, as Bun does", async () => {
+		await write("first/foo/end.ts", `export const f = 1;`);
+		const second = await write("second/foo.ts", `export const f = 2;`);
+		await write("tsconfig.json", JSON.stringify({ compilerOptions: { paths: { "@/*": ["./first/*"], "@/*/end": ["./second/*"] } } }));
+		const entry = await write("page.ts", `import { f } from "@/foo/end"; export const x = f;`);
+		expect([...(await collectStaticDeps(entry))].sort()).toEqual([entry, second].sort());
+	});
+
+	it("falls back to baseUrl after an exact tsconfig alias that names no file", async () => {
+		const viaBase = await write("root/lib.ts", `export const l = 1;`);
+		await write("tsconfig.json", JSON.stringify({ compilerOptions: { baseUrl: "./root", paths: { lib: ["./missing/lib"] } } }));
+		const entry = await write("page.ts", `import { l } from "lib"; export const x = l;`);
+		expect([...(await collectStaticDeps(entry))].sort()).toEqual([entry, viaBase].sort());
+	});
+
 	it("resolves a directory to index.mjs or index.cjs", async () => {
 		const esm = await write("esm/index.mjs", `export const e = 1;`);
 		const cjs = await write("cjs/index.cjs", `module.exports = 1;`);

@@ -14,6 +14,7 @@ import { startDevServer, type DevServer } from "../support/dev-server";
 setDefaultTimeout(20_000);
 
 const runtime = path.resolve(import.meta.dir, "../../packages/runtime/src");
+const collection = path.resolve(import.meta.dir, "../../packages/pletivo/src/content/collection");
 
 let tmp: string;
 let root: string;
@@ -41,12 +42,22 @@ beforeAll(async () => {
   fs.writeFileSync(path.join(root, "lib/label.ts"), `export const label = "lib v1";\n`);
   fs.writeFileSync(path.join(root, "site.ts"), `export const site = "site v1";\n`);
   fs.writeFileSync(path.join(root, "data/a.json"), `{"name":"A"}`);
+  // data/ also holds a collection root, whose own watcher only reloads collections.
+  fs.mkdirSync(path.join(root, "data/posts"));
+  fs.writeFileSync(path.join(root, "data/posts/p.md"), "# P\n");
+  fs.writeFileSync(
+    path.join(root, "src/content.config.ts"),
+    `import { defineCollection, glob } from ${JSON.stringify(collection)};\n` +
+      `export const collections = { posts: defineCollection({ loader: glob({ pattern: "*.md", base: "data/posts" }) }) };\n`,
+  );
   fs.writeFileSync(
     path.join(root, "src/pages/index.tsx"),
     `import { label } from "../../lib/label.ts";\n` +
       `import { site } from "../../site.ts";\n` +
       `const data = Object.values(import.meta.glob("/data/*.json", { eager: true, import: "name" }));\n` +
-      `export default function Page() { return <html><body><p>{label}|{site}|{data.join(",")}</p></body></html>; }\n`,
+      `// later/ does not exist when dev starts.\n` +
+      `const later = Object.values(import.meta.glob("/later/*.json", { eager: true, import: "name" }));\n` +
+      `export default function Page() { return <html><body><p>{label}|{site}|{data.join(",")}|{later.join(",")}</p></body></html>; }\n`,
   );
   server = await startDevServer({ cwd: root, args: ["--no-restart"] });
 });
@@ -70,18 +81,24 @@ async function pageAfter(file: string, content: string, expected: string): Promi
 
 describe("pletivo dev, project files outside srcDir", () => {
   test("the first render reads them", async () => {
-    expect(await (await fetch(server.url)).text()).toContain("<p>lib v1|site v1|A</p>");
+    expect(await (await fetch(server.url)).text()).toContain("<p>lib v1|site v1|A|</p>");
   });
 
   test("an edit to a module imported from another project directory re-renders the page", async () => {
-    expect(await pageAfter("lib/label.ts", `export const label = "lib v2";\n`, "lib v2")).toContain("<p>lib v2|site v1|A</p>");
+    expect(await pageAfter("lib/label.ts", `export const label = "lib v2";\n`, "lib v2")).toContain("<p>lib v2|site v1|A|</p>");
   });
 
   test("an edit to a module in the project root re-renders the page", async () => {
-    expect(await pageAfter("site.ts", `export const site = "site v2";\n`, "site v2")).toContain("<p>lib v2|site v2|A</p>");
+    expect(await pageAfter("site.ts", `export const site = "site v2";\n`, "site v2")).toContain("<p>lib v2|site v2|A|</p>");
   });
 
-  test("a file added under a glob base outside srcDir joins the glob", async () => {
-    expect(await pageAfter("data/b.json", `{"name":"B"}`, "A,B")).toContain("<p>lib v2|site v2|A,B</p>");
+  test("a file added under a glob base outside srcDir joins the glob, a collection root beside it", async () => {
+    expect(await pageAfter("data/b.json", `{"name":"B"}`, "A,B")).toContain("<p>lib v2|site v2|A,B|</p>");
+  });
+
+  test("a glob base created after dev started is watched once it appears", async () => {
+    fs.mkdirSync(path.join(root, "later"));
+    expect(await pageAfter("later/x.json", `{"name":"X"}`, "|X</p>")).toContain("<p>lib v2|site v2|A,B|X</p>");
+    expect(await pageAfter("later/y.json", `{"name":"Y"}`, "X,Y")).toContain("<p>lib v2|site v2|A,B|X,Y</p>");
   });
 });

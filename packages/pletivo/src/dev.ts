@@ -1624,10 +1624,11 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
     }
   }
 
-  // Project files outside srcDir that the loaded modules reach, watched as pages load them.
+  // Project files outside srcDir that the loaded modules reach, watched as pages load them. A
+  // collection root's watcher only reloads collections, so a module or glob there is still ours.
   projectWatch = createProjectWatch({
     projectRoot,
-    covered: [srcDir, publicDir, ...watchedContentRoots],
+    covered: [srcDir, publicDir],
     ignored: [path.resolve(projectRoot, config.outDir)],
     onChange: (file) => void onSourceChange(file),
   });

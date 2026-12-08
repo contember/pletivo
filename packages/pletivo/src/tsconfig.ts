@@ -40,9 +40,10 @@ const aliasesByDir = new Map<string, PathAliases | null>();
 export function tsconfigAliasTargets(specifier: string, fromDir: string): string[] {
   const aliases = nearestAliases(fromDir);
   if (aliases === null) return [];
+  const viaBaseUrl = aliases.baseUrl === null ? [] : [path.join(aliases.baseUrl, specifier)];
   const exact = aliases.paths.get(specifier);
-  if (exact !== undefined) return [...exact];
-  let best: { prefix: string; star: string; targets: readonly string[] } | null = null;
+  if (exact !== undefined) return [...exact, ...viaBaseUrl];
+  let best: { prefix: string; suffix: string; star: string; targets: readonly string[] } | null = null;
   for (const [pattern, targets] of aliases.paths) {
     const star = pattern.indexOf("*");
     if (star === -1 || pattern.indexOf("*", star + 1) !== -1) continue;
@@ -50,13 +51,16 @@ export function tsconfigAliasTargets(specifier: string, fromDir: string): string
     const suffix = pattern.slice(star + 1);
     if (specifier.length < prefix.length + suffix.length) continue;
     if (!specifier.startsWith(prefix) || !specifier.endsWith(suffix)) continue;
-    // The longest prefix wins, as in TypeScript.
-    if (best !== null && best.prefix.length >= prefix.length) continue;
-    best = { prefix, star: specifier.slice(prefix.length, specifier.length - suffix.length), targets };
+    // The longest prefix wins, then the longest suffix, as Bun picks at run time.
+    if (best !== null) {
+      if (best.prefix.length > prefix.length) continue;
+      if (best.prefix.length === prefix.length && best.suffix.length >= suffix.length) continue;
+    }
+    best = { prefix, suffix, star: specifier.slice(prefix.length, specifier.length - suffix.length), targets };
   }
   const matched = best;
   const aliased = matched === null ? [] : matched.targets.map((target) => target.replace("*", matched.star));
-  return aliases.baseUrl === null ? aliased : [...aliased, path.join(aliases.baseUrl, specifier)];
+  return [...aliased, ...viaBaseUrl];
 }
 
 function nearestAliases(dir: string): PathAliases | null {
