@@ -3,12 +3,12 @@ import { ANY_PROJECT_IMPORTER, ARTIFACT_VERSION } from "@pletivo/core/artifact";
 import { loadProjectArtifact } from "../src/artifact.ts";
 import { createAstroCompiler } from "../src/astro-compiler.ts";
 import { compileProject } from "../src/compile-project.ts";
+import { globMatcher } from "@pletivo/core/glob-matcher";
 import { imageOutputPath } from "@pletivo/core/image";
 import {
   ContentFiles,
   ContentRefClosedError,
   createLazyProjectAssetsView,
-  globMatcher,
   ProjectAssetOutputAmbiguityError,
   type ContentBinding,
   type ContentFileRef,

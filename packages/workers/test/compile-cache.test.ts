@@ -530,7 +530,7 @@ describe("an async cache", () => {
 describe("the compiled-file format", () => {
   test("is the version a persistent cache keys by", () => {
     // The key lists next to it fail the typecheck when CompiledFile's shape changes.
-    expect(COMPILED_FILE_FORMAT).toBe("2");
+    expect(COMPILED_FILE_FORMAT).toBe("3");
   });
 });
 

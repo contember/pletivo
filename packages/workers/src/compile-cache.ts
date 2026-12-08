@@ -10,7 +10,7 @@
 import type { ScopedStyleStrategy } from "@pletivo/core/astro-host/scoped-style";
 import type { ArtifactTrailingSlash } from "@pletivo/core/artifact";
 import { BoundedLru } from "./bounded-lru.ts";
-import type { ImportMetaGlob } from "./compile/import-meta-glob.ts";
+import type { ImportMetaGlob } from "@pletivo/core/import-meta-glob";
 import type { ModuleKind } from "./compile/module-kind.ts";
 import type { AstroStyles, StyleBlock } from "./compile/types.ts";
 
@@ -20,7 +20,7 @@ import type { AstroStyles, StyleBlock } from "./compile/types.ts";
  * `@pletivo/core`'s `markdownModule` (the `.md` output), or to this package's exact
  * `sucrase` and `acorn` pins in `package.json`.
  */
-export const COMPILED_FILE_FORMAT = "2";
+export const COMPILED_FILE_FORMAT = "3";
 
 // A change to any of these key lists means bumping COMPILED_FILE_FORMAT.
 const COMPILED_FILE_KEYS = {

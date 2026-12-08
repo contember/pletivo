@@ -3,7 +3,7 @@ import {
   projectModuleId,
   type ArtifactResolver,
 } from "../artifact.ts";
-import { normalizeProjectPath } from "../project-path.ts";
+import { normalizeProjectPath } from "@pletivo/core/project-path";
 import type { ProjectFiles } from "../project-store.ts";
 import { UnsupportedFileError } from "./source-module.ts";
 

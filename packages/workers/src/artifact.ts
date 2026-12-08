@@ -13,7 +13,7 @@ import {
 } from "@pletivo/core/artifact";
 import { resolveI18nConfig, type ResolvedI18nConfig } from "@pletivo/core/i18n/config";
 import { HOST_ALIASES } from "./host-aliases.ts";
-import { normalizeProjectPath } from "./project-path.ts";
+import { normalizeProjectPath } from "@pletivo/core/project-path";
 
 export type { PreparedSite };
 

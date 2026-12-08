@@ -53,7 +53,7 @@ import {
   type IsolateReply,
   type IsolateResponse,
 } from "./isolate-protocol.ts";
-import { normalizeProjectPath } from "./project-path.ts";
+import { normalizeProjectPath } from "@pletivo/core/project-path";
 import { pluggable, type IsolatePlugin } from "./portable-plugins.ts";
 import type { UnresolvedReason } from "./render.ts";
 
