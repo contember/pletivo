@@ -3,10 +3,11 @@
 import { statSync } from "fs";
 import path from "path";
 import type { TransformOptions } from "@astrojs/compiler";
+import { stylesInlineImports } from "@pletivo/core/css-imports";
 import { inlineCssImports, type CssImportHost } from "@pletivo/core/css-inline-imports";
 
 /**
- * The compiler's `preprocessStyle` for `file`: a plain-CSS block's `@import`s inlined before
+ * The compiler's `preprocessStyle` for `file`: a CSS block's `@import`s inlined before
  * scoping, as Astro's Vite `preprocessCSS` does. Pushes onto `files` every file read, and every
  * file an import looked for and did not find: the block changes when one appears.
  */
@@ -14,7 +15,7 @@ export function inlineStyleImports(file: string, files: string[]): NonNullable<T
   const host = styleImportHost(files);
   // A promise every time: the Go program awaits the answer, and panics on a `null` one.
   return async (content, attrs) => {
-    if ((attrs.lang ?? "css").toLowerCase() !== "css") return { code: content };
+    if (!stylesInlineImports(attrs.lang)) return { code: content };
     const inlined = await inlineCssImports(content, file, host);
     files.push(...inlined.files);
     return { code: inlined.css };

@@ -393,8 +393,10 @@ function getDefaultExport(value: unknown): unknown {
 }
 
 /** The dev server's URL for an original file. Build mode never reaches it. */
-function devImageUrl(fsPath: string): string {
-  return withBase(`/@image/${baseNameOf(fsPath)}?f=${fsPath}`);
+export function devImageUrl(fsPath: string): string {
+  // Encoded: `&`, `+`, `#` or `%` in a path would cut the query short. `/` stays readable.
+  const f = encodeURIComponent(fsPath).replaceAll("%2F", "/");
+  return withBase(`/@image/${encodeURIComponent(baseNameOf(fsPath))}?f=${f}`);
 }
 
 export async function getImage(

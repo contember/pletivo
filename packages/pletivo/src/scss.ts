@@ -18,6 +18,7 @@
 
 import path from "path";
 import { stripQuery } from "@pletivo/core/dev-cache";
+import { rewriteSourceCssAssetUrls } from "./css-assets";
 
 let registered = false;
 
@@ -100,7 +101,8 @@ export async function registerScssPlugin(projectRoot: string): Promise<void> {
               silenceDeprecations: scssOptions.silenceDeprecations,
               style: scssOptions.style ?? "expanded",
             });
-            scssOutputMap.set(cleanPath, result.css);
+            // Relative to the entry: a partial's own relative url() is not rebased onto the partial, unlike Vite's sass importer.
+            scssOutputMap.set(cleanPath, await rewriteSourceCssAssetUrls(cleanPath, result.css));
           } catch (e) {
             console.error(
               `[pletivo] scss compile failed for ${path.relative(projectRoot, cleanPath)}:`,

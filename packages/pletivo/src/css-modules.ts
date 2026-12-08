@@ -14,8 +14,10 @@
  */
 
 import path from "path";
+import { cssUrlTokens } from "@pletivo/core/css-imports";
 import { stripQuery } from "@pletivo/core/dev-cache";
 import { escapeRegex } from "@pletivo/core/escape-regex";
+import { rewriteSourceCssAssetUrls } from "./css-assets";
 
 let registered = false;
 
@@ -54,13 +56,23 @@ function processCssModule(
   const basename = path.basename(filePath, path.extname(filePath)).replace(/\.module$/, "");
   const hash = scopeHash(filePath);
   const mapping: Record<string, string> = {};
+  // `url()` tokens are masked while scoping: the `.png` of `url(./a.png)` is no class.
+  const urls: string[] = [];
+  let masked = "";
+  let from = 0;
+  for (const token of cssUrlTokens(css)) {
+    masked += `${css.slice(from, token.start)}url(\0${urls.length}\0)`;
+    urls.push(css.slice(token.start, token.end));
+    from = token.end;
+  }
+  const unscoped = masked + css.slice(from);
 
   // Find all class selectors (.className) in the CSS.
   // We need to track which classes we've seen and replace them.
   const classRegex = /\.([a-zA-Z_][\w-]*)/g;
   const classNames = new Set<string>();
   let match;
-  while ((match = classRegex.exec(css)) !== null) {
+  while ((match = classRegex.exec(unscoped)) !== null) {
     classNames.add(match[1]);
   }
 
@@ -70,7 +82,7 @@ function processCssModule(
   }
 
   // Rewrite CSS: replace .className with .scoped_className
-  let scopedCss = css;
+  let scopedCss = unscoped;
   for (const [local, scoped] of Object.entries(mapping)) {
     // Replace class selectors, being careful not to match inside strings or property values.
     // We match `.className` only when preceded by valid selector context.
@@ -85,6 +97,7 @@ function processCssModule(
     );
   }
 
+  scopedCss = scopedCss.replace(/url\(\0(\d+)\0\)/g, (_, index: string) => urls[Number(index)]);
   return { mapping, scopedCss };
 }
 
@@ -100,8 +113,8 @@ export async function registerCssModulesPlugin(): Promise<void> {
         const css = await Bun.file(cleanPath).text();
         const { mapping, scopedCss } = processCssModule(css, cleanPath);
 
-        // Store the scoped CSS for inclusion in the bundle
-        moduleCssMap.set(cleanPath, scopedCss);
+        // Store the scoped CSS for inclusion in the bundle; it lands in the page, not beside its source.
+        moduleCssMap.set(cleanPath, await rewriteSourceCssAssetUrls(cleanPath, scopedCss));
 
         // Return a JS module exporting the class name mapping
         return {

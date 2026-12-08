@@ -1,5 +1,16 @@
 /** CSS `@import` discovery shared by `pletivo prepare` and the Workers host. */
 
+/** `<style lang>` values whose `@import`s pletivo does not inline: a preprocessor's, and SugarSS. */
+const PREPROCESSED_STYLE_LANGS = new Set(["scss", "sass", "less", "styl", "stylus", "sss"]);
+
+/**
+ * Whether a `<style>` block's `@import`s are inlined as Vite's `preprocessCSS` inlines them for
+ * plain CSS: any `lang` but a preprocessor's, an empty one included (Astro reads it as `css`).
+ */
+export function stylesInlineImports(lang: string | undefined): boolean {
+  return !PREPROCESSED_STYLE_LANGS.has((lang || "css").toLowerCase());
+}
+
 /**
  * The targets of a stylesheet's `@import` rules, in source order. A tokenizer, not a
  * search: an `@import` inside a comment or a string is no import. `url()` references
