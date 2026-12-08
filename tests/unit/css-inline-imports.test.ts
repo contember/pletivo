@@ -66,6 +66,12 @@ describe("inlineCssImports", () => {
     expect(result.css).toBe(".x{color:red}\n.x{color:blue}\n");
   });
 
+  test("stops at a @layer statement after the first @import, as the browser does", async () => {
+    const host = hostOf({ "/p/src/pages/a.css": ".a{}", "/p/src/pages/b.css": ".b{}" });
+    const result = await inlineCssImports(`@import "./a.css";\n@layer x;\n@import "./b.css";`, PAGE, host);
+    expect(result.css).toBe(`.a{}\n@layer x;\n@import "./b.css";`);
+  });
+
   test("inlines only the @imports before the first rule; a later one, or one inside a block, stays", async () => {
     const host = hostOf({ "/p/src/pages/e.css": ".e{}", "/p/src/pages/f.css": ".f{}" });
     const later = `@layer base;\n/* c */ @import "./e.css";\nh1{margin:0}\n@import "./f.css";\n@media print{@import "./f.css";}`;
@@ -80,9 +86,10 @@ describe("inlineCssImports", () => {
       "/p/src/pages/d.css": `@import "./c.css" layer(x) supports(display: grid);`,
     });
     const result = await inlineCssImports(`@import "./d.css" print;`, PAGE, host);
-    expect(result.css.split("\n")[0]).toBe(
-      `@import "https://example.com/r.css" layer(x) supports((display: grid)) print and screen;`,
-    );
+    // Nested as postcss-import does: `print and screen` in one list is no valid media query.
+    const inner = `@import "https://example.com/r.css" screen;`;
+    const middle = `@import url("data:text/css;base64,${btoa(inner)}") layer(x) supports(display: grid);`;
+    expect(result.css.split("\n")[0]).toBe(`@import url("data:text/css;base64,${btoa(middle)}") print;`);
   });
 
   test("rebases an imported file's relative url()s onto the component, and drops its @charset", async () => {

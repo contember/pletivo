@@ -393,8 +393,9 @@ Where both hosts differ from Astro:
 - An imported file's relative `url()`s are rebased onto the component, so they name the file
   the imported sheet names. Vite's `preprocessCSS` leaves them as written, to be resolved
   against the component.
-- A URL import, or one naming no file, stays as written and moves to the top; Astro fails the
-  build on the second.
+- A URL import, or one naming no file, moves to the top; Astro fails the build on the second.
+  Reached through a conditional import, it keeps those conditions, each level a `data:`
+  stylesheet importing the next, as postcss-import nests them.
 - A root-relative `@import "/…"` stays as written.
 - A `.scss` or `.less` file imported from a plain `<style>` is inlined as written; Vite
   compiles it first.

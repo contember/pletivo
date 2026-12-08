@@ -24,8 +24,8 @@ export interface InlinedCss {
  * `css` with each leading `@import` of a file inlined, recursively, conditions kept as
  * wrapping `@media`, `@supports` and `@layer` blocks. Only the `@import`s before the first
  * rule count, as for postcss-import; a later one stays as written, and the browser drops it.
- * A URL import, and one that names no file, stay as written, moved to the top with the
- * conditions of the imports that led to it. `@charset` rules go: a `<style>` element has no
+ * A URL import, and one that names no file, move to the top, under the conditions of the
+ * imports that led to it. `@charset` rules go: a `<style>` element has no
  * encoding of its own to declare. A file imported twice under the same conditions is inlined
  * once, the first time, as postcss-import's `skipDuplicates` does. A file importing one it is
  * imported from is not inlined again, and that `@import` goes.
@@ -81,12 +81,16 @@ async function inlineInto(
   return out + css.slice(from);
 }
 
-/** The `@import` and `@charset` rules before the first other rule; `@layer` statements may sit between them. */
+/**
+ * The `@import` and `@charset` rules before the first other rule. `@layer` statements may come
+ * before the first `@import`, as CSS allows; one after it ends the run, as it does for the browser.
+ */
 function leadingRules(css: string): CssPreludeRule[] {
   const rules: CssPreludeRule[] = [];
   let from = 0;
   for (const rule of cssPreludeRules(css)) {
-    const gap = css.slice(from, rule.start).replace(/\/\*[\s\S]*?\*\//g, "").replace(/@layer\s[^{};]*;/gi, "");
+    let gap = css.slice(from, rule.start).replace(/\/\*[\s\S]*?\*\//g, "");
+    if (!rules.some((seen) => seen.name === "import")) gap = gap.replace(/@layer\s[^{};]*;/gi, "");
     if (gap.trim() !== "") break;
     rules.push(rule);
     from = rule.end;
@@ -94,27 +98,24 @@ function leadingRules(css: string): CssPreludeRule[] {
   return rules;
 }
 
-/** An `@import` of `target` under every condition in `conditions`, outermost first, combined. */
+/**
+ * An `@import` of `target` under every condition in `conditions`, outermost first. Each level
+ * past the first is a `data:` stylesheet importing the next, as postcss-import nests them: a
+ * media query or `supports()` combined into one list can be one the browser rejects.
+ */
 function hoistedImport(target: string, conditions: readonly string[]): string {
-  const parts = conditions.map(splitConditions);
-  const layers = parts.flatMap((part) => (part.layer === null ? [] : [part.layer]));
-  const supports = parts.flatMap((part) => (part.supports === null ? [] : [part.supports]));
-  const media = parts.map((part) => part.media).filter((query) => query !== "");
-  const out = [`@import ${JSON.stringify(target)}`];
-  if (layers.length > 0) out.push(layers.some((name) => name === "") ? "layer" : `layer(${layers.join(".")})`);
-  if (supports.length > 0) out.push(`supports(${supports.join(" and ")})`);
-  if (media.length > 0) out.push(combineMedia(media));
-  return `${out.join(" ")};`;
+  const innermost = conditions.length - 1;
+  let rule = `@import ${JSON.stringify(target)} ${conditions[innermost]};`;
+  for (let level = innermost - 1; level >= 0; level--) {
+    rule = `@import url("data:text/css;base64,${base64Text(rule)}") ${conditions[level]};`;
+  }
+  return rule;
 }
 
-/** Media query lists that must all match: every combination of one query from each, joined by `and`. */
-function combineMedia(lists: readonly string[]): string {
-  let combined = [""];
-  for (const list of lists) {
-    const queries = list.split(",").map((query) => query.trim());
-    combined = combined.flatMap((prefix) => queries.map((query) => (prefix === "" ? query : `${prefix} and ${query}`)));
-  }
-  return combined.join(", ");
+function base64Text(text: string): string {
+  let binary = "";
+  for (const byte of new TextEncoder().encode(text)) binary += String.fromCharCode(byte);
+  return btoa(binary);
 }
 
 /** Matches postcss-import: `@media` outermost, then `@supports`, then `@layer`. */
