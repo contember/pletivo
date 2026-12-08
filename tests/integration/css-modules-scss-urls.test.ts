@@ -6,7 +6,8 @@ import fs from "fs/promises";
 import path from "path";
 
 const cli = path.resolve(import.meta.dir, "../../packages/pletivo/src/cli.ts");
-const big = path.join(import.meta.dir, "../fixture-astro-css-relative-url/src/styles/img/big.svg");
+// Over the 4096 B inline limit, so the build emits it as a file.
+const BIG_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><!-- ${"x".repeat(5000)} --></svg>\n`;
 const SMALL_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>\n`;
 
 const FILES: Record<string, string> = {
@@ -16,6 +17,7 @@ const FILES: Record<string, string> = {
   "node_modules/sass/index.js": `const fs = require("fs");\nexports.compile = (file) => ({ css: fs.readFileSync(file, "utf8") });\n`,
   "src/styles/site.scss": ".scss-big { background: url(./img/big.svg); }\n.scss-small { background: url(./img/small.svg); }\n",
   "src/styles/card.module.css": ".card { background: url(./img/big.svg); }\n.icon { mask: url(\"./img/small.svg#dot\"); }\n",
+  "src/styles/img/big.svg": BIG_SVG,
   "src/styles/img/small.svg": SMALL_SVG,
   "src/pages/blog/post.astro": `---
 import "../../styles/site.scss";
@@ -39,7 +41,6 @@ beforeAll(async () => {
     await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true });
     await fs.writeFile(path.join(root, file), source);
   }
-  await fs.copyFile(big, path.join(root, "src/styles/img/big.svg"));
   const child = Bun.spawn(["bun", cli, "build"], { cwd: root, stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
   output = stdout + stderr;
@@ -59,7 +60,7 @@ afterAll(async () => {
 test("SCSS output and a CSS Module rewrite a relative url() to the emitted file or a data: URI", async () => {
   if (exitCode !== 0) throw new Error(`build failed:\n${output}`);
   const html = await Bun.file(path.join(root, "dist", "blog", "post", "index.html")).text();
-  const bigName = `big.${md5(await Bun.file(big).bytes())}.svg`;
+  const bigName = `big.${md5(new TextEncoder().encode(BIG_SVG))}.svg`;
   const smallName = `small.${md5(new TextEncoder().encode(SMALL_SVG))}.svg`;
   const small = `data:image/svg+xml;base64,${Buffer.from(SMALL_SVG).toString("base64")}`;
 

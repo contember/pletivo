@@ -1,0 +1,7 @@
+---
+export function getStaticPaths({ paginate }) {
+  return paginate(["a", "b"], { pageSize: 1 });
+}
+const { page } = Astro.props;
+---
+<a class="next" href={page.url.next}>next</a>

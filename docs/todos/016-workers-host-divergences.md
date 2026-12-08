@@ -391,8 +391,9 @@ An `@import` with a condition (`layer()`, a media query, `supports()`) loses it 
 graph emits the imported sheet unwrapped and the rule is dropped, where Bun wraps the
 imported rules in the condition.
 
-An `@import` in an `.astro` `<style>` Astro reads as CSS (no `lang`, an empty one, `css`,
-`postcss` or `pcss`) is inlined before the compiler
+An `@import` in an `.astro` `<style>` whose `lang` names no preprocessor (none, an empty one,
+`css`, `postcss`, `pcss` or any other but `scss`, `sass`, `less`, `styl`, `stylus` and `sss`)
+is inlined before the compiler
 scopes the block, on both hosts, by `@pletivo/core/css-inline-imports`, as Astro's Vite
 `preprocessCSS` does through postcss-import: only the `@import`s before the first rule, the
 imported rules scoped, a condition kept as a wrapping `@media`, `@supports` or `@layer`, a file

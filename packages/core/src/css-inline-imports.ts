@@ -5,7 +5,7 @@
  */
 
 import path from "node:path";
-import { cssPreludeRules, cssUrlTokens, type CssPreludeRule } from "./css-imports";
+import { cssImports, cssPreludeRules, cssUrlTokens, type CssPreludeRule } from "./css-imports";
 
 export interface CssImportHost {
   /** The file `specifier` names from `importer`, or null when it names none. */
@@ -28,7 +28,7 @@ export interface InlinedCss {
  * imports that led to it. `@charset` rules go: a `<style>` element has no
  * encoding of its own to declare. A file imported twice under the same conditions is inlined
  * once, the first time, as postcss-import's `skipDuplicates` does; so is a file with the text of
- * one inlined before under them, unless that text has an `@import`. A file importing one it is
+ * one inlined before under them, unless that text has an `@import` anywhere. A file importing one it is
  * imported from is not inlined again, and that `@import` goes.
  *
  * Unlike Vite's `preprocessCSS`, relative `url()`s of an imported file are rebased onto `file`,
@@ -80,7 +80,7 @@ async function inlineInto(
     if (!state.files.includes(target)) state.files.push(target);
     const contentKey = JSON.stringify([source, ...nested]);
     if (state.seenContent.has(contentKey)) continue;
-    if (cssPreludeRules(source).every((rule) => rule.name !== "import")) state.seenContent.add(contentKey);
+    if (cssImports(source).length === 0) state.seenContent.add(contentKey);
     const inlined = await inlineInto(rebaseUrls(source, target, state.root), target, nested, state, [...stack, target]);
     out += wrapInConditions(inlined, rule);
   }

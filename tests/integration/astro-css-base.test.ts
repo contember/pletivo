@@ -1,5 +1,5 @@
 // An Astro project's `base`, set only in astro.config, prefixes the build's `/assets/` URLs:
-// the stylesheet link and a `url()` target. The files stay in dist/assets/. Built in its own
+// the stylesheet link and a `url()` target. The files stay in dist/assets/. So does pagination. Built in its own
 // process: the Astro loader plugins register once per process.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import fs from "fs/promises";
@@ -33,4 +33,10 @@ test("the stylesheet link and a url() target carry Astro's base", async () => {
   const css = await Bun.file(path.join(root, "dist", href!.slice("/docs/".length))).text();
   expect(css).toContain(`.big{background:url(/docs/assets/${big})}`);
   expect(await fs.readdir(path.join(root, "dist", "assets"))).toContain(big);
+});
+
+test("pagination URLs carry Astro's base, as Astro's paginate adds it", async () => {
+  if (exitCode !== 0) throw new Error(`build failed:\n${output}`);
+  const html = await Bun.file(path.join(root, "dist", "list", "1", "index.html")).text();
+  expect(html).toContain('href="/docs/list/2"');
 });

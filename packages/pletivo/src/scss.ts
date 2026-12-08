@@ -101,7 +101,7 @@ export async function registerScssPlugin(projectRoot: string): Promise<void> {
               silenceDeprecations: scssOptions.silenceDeprecations,
               style: scssOptions.style ?? "expanded",
             });
-            // Relative to the entry: a partial's own relative url() is not rebased, as Vite's sass importer does.
+            // Relative to the entry: a partial's own relative url() is not rebased onto the partial, unlike Vite's sass importer.
             scssOutputMap.set(cleanPath, await rewriteSourceCssAssetUrls(cleanPath, result.css));
           } catch (e) {
             console.error(

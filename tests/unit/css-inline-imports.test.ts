@@ -94,6 +94,16 @@ describe("inlineCssImports", () => {
     expect(result.css).toBe(".one{}\n.two{}");
   });
 
+  test("inlines again a file with the text of one before when that text has an @import after a rule", async () => {
+    const host = hostOf({
+      "/p/src/pages/a.css": `.a{}\n@import "./late.css";`,
+      "/p/src/pages/copy.css": `.a{}\n@import "./late.css";`,
+    });
+    const result = await inlineCssImports(`@import "./a.css";\n@import "./copy.css";`, PAGE, host);
+    // postcss-import keys the skip on any top-level @import, not only the leading ones.
+    expect(result.css).toBe(`.a{}\n@import "./late.css";\n.a{}\n@import "./late.css";`);
+  });
+
   test("stops at a @layer statement after the first @import, as the browser does", async () => {
     const host = hostOf({ "/p/src/pages/a.css": ".a{}", "/p/src/pages/b.css": ".b{}" });
     const result = await inlineCssImports(`@import "./a.css";\n@layer x;\n@import "./b.css";`, PAGE, host);

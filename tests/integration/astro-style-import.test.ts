@@ -42,12 +42,13 @@ test("a <style> @import is inlined and scoped, conditions kept, url()s rebased",
   expect(html).not.toContain("base.css");
 });
 
-test("a <style lang> Astro reads as CSS inlines its @import too: postcss, pcss and an empty lang", async () => {
+test("a <style lang> naming no preprocessor inlines its @import too: postcss, pcss, another, an empty one", async () => {
   if (exitCode !== 0) throw new Error(`build failed:\n${output}`);
   const html = await Bun.file(path.join(root, "dist", "index.html")).text();
   expect(html).toContain(".postcss[data-astro-cid-hgfnyelu]{color:green}");
   expect(html).toContain(".pcss[data-astro-cid-hgfnyelu]{color:olive}");
+  expect(html).toContain(".other-lang[data-astro-cid-hgfnyelu]{color:navy}");
   // Unscoped: the compiler reads `lang=""` as a `global` attribute, under Astro as well.
-  expect(html).toContain(".empty-lang { color: teal; }");
+  expect(html).toMatch(/\.empty-lang\s*\{\s*color:\s*teal;?\s*\}/);
   expect(html).not.toContain("styles/langs/");
 });
