@@ -20,6 +20,7 @@ import { createAstroCompiler, type AstroCompiler } from "../src/astro-compiler.t
 import { COMPILED_FILE_FORMAT, createCompileCache, type CompileCache, type CompiledFile } from "../src/compile-cache.ts";
 import { compileProject, type CompiledProject } from "../src/compile-project.ts";
 import { compileCached } from "../src/compile/compile-file.ts";
+import type { ProjectFiles } from "../src/project-store.ts";
 import type { SourceModule } from "../src/compile/source-module.ts";
 import { createProjectAssetsView } from "../src/content-files.ts";
 import { IMPORT_META_ENV_GLOBAL } from "../src/env.ts";
@@ -142,6 +143,9 @@ function copyOf(source: string): string {
   return (" " + source).slice(1);
 }
 
+/** No `<style>` here `@import`s a project file. */
+const NO_FILES: ProjectFiles = new Map<string, string>();
+
 describe("a warm cache", () => {
   test("produces the identical compiled project", async () => {
     const cache = createCompileCache();
@@ -169,6 +173,27 @@ describe("a warm cache", () => {
     counting.transformed.length = 0;
     await build(edited, cache, counting.compiler);
     expect(counting.transformed).toEqual(["src/components/Layout.astro"]);
+  });
+
+  test("recompiles a component when a stylesheet its <style> @imports changes, and only then", async () => {
+    const files = new Map([
+      ["src/pages/a.astro", `<p class="a">a</p>\n<style>@import "../styles/a.css";</style>\n`],
+      ["src/styles/a.css", ".a { color: red; }\n"],
+    ]);
+    const cache = createCompileCache();
+    const counting = countingCompiler();
+    const options = { assets: ASSET_VIEW, srcDir: "src", compiler: counting.compiler, cache, entries: ["src/pages/a.astro"] };
+
+    const cold = await compileProject({ ...options, files });
+    expect(stylesOf(cold, "src/pages/a.astro")?.blocks[0].css).toBe(".a:where(.astro-7hbabigb){color:red}");
+    await compileProject({ ...options, files: new Map(files) });
+    expect(counting.transformed).toEqual(["src/pages/a.astro"]);
+
+    const edited = new Map(files);
+    edited.set("src/styles/a.css", ".a { color: blue; }\n");
+    const warm = await compileProject({ ...options, files: edited });
+    expect(counting.transformed).toEqual(["src/pages/a.astro", "src/pages/a.astro"]);
+    expect(stylesOf(warm, "src/pages/a.astro")?.blocks[0].css).toBe(".a:where(.astro-7hbabigb){color:blue}");
   });
 
   test("does not reuse the same text at a different path", async () => {
@@ -352,7 +377,7 @@ describe("the scoped-style strategy", () => {
       annotateSourceFile: false,
       scopedStyleStrategy: "attribute",
       compressHTML: undefined,
-    });
+    }, NO_FILES);
     const scope = attribute.styles?.scope;
     expect(attribute.styles?.blocks).toEqual([{ global: false, css: `a[data-astro-cid-${scope}]{color:red}` }]);
     expect(attribute.code ?? attribute.source).toContain(`data-astro-cid-${scope}`);
@@ -361,7 +386,7 @@ describe("the scoped-style strategy", () => {
       annotateSourceFile: false,
       scopedStyleStrategy: undefined,
       compressHTML: undefined,
-    });
+    }, NO_FILES);
     expect(where.styles?.blocks).toEqual([{ global: false, css: `a:where(.astro-${scope}){color:red}` }]);
   });
 });
@@ -379,9 +404,9 @@ describe("compressHTML and the scope id", () => {
   test("compiles with compact and keys the cache on it", async () => {
     const cache = createCompileCache();
     const options = { annotateSourceFile: false, scopedStyleStrategy: undefined };
-    const compact = await compileCached(module, compiler, cache, { ...options, compressHTML: true });
+    const compact = await compileCached(module, compiler, cache, { ...options, compressHTML: true }, NO_FILES);
     expect(compact.code ?? compact.source).toContain("<div> <p>a</p> </div>");
-    const spaced = await compileCached(module, compiler, cache, { ...options, compressHTML: false });
+    const spaced = await compileCached(module, compiler, cache, { ...options, compressHTML: false }, NO_FILES);
     expect(spaced.code ?? spaced.source).toContain("<div>\n  <p>a</p>\n</div>");
   });
 
@@ -399,7 +424,7 @@ describe("compressHTML and the scope id", () => {
       annotateSourceFile: false,
       scopedStyleStrategy: "attribute",
       compressHTML: true,
-    });
+    }, NO_FILES);
     expect(compiled.styles?.scope).toBe("t7m3ubvd");
   });
 
@@ -410,7 +435,7 @@ describe("compressHTML and the scope id", () => {
       annotateSourceFile: false,
       scopedStyleStrategy: "attribute",
       compressHTML: undefined,
-    });
+    }, NO_FILES);
     const before = await compiler.transform(subject.source, { filename: subject.compilePath, scopedStyleStrategy: "attribute" });
     expect(compiled.styles?.scope).toBe(before.scope);
     expect(compiled.styles?.scope).not.toBe("t7m3ubvd");
@@ -444,11 +469,11 @@ describe("an async cache", () => {
       },
     };
 
-    const cold = await compileCached(module, compiler, cache, options);
+    const cold = await compileCached(module, compiler, cache, options, NO_FILES);
     expect(stored.get(module.compilePath)).toBe(cold);
 
     const counting = countingCompiler();
-    const warm = await compileCached(module, counting.compiler, cache, options);
+    const warm = await compileCached(module, counting.compiler, cache, options, NO_FILES);
     expect(counting.transformed).toEqual([]);
     expect(warm).toBe(cold);
   });
@@ -462,7 +487,7 @@ describe("an async cache", () => {
       set: () => {},
     };
 
-    await expect(compileCached(module, counting.compiler, cache, options)).rejects.toThrow("store unreachable");
+    await expect(compileCached(module, counting.compiler, cache, options, NO_FILES)).rejects.toThrow("store unreachable");
     expect(counting.transformed).toEqual([]);
   });
 
@@ -473,7 +498,7 @@ describe("an async cache", () => {
       set: () => Promise.reject(new Error("store full")),
     };
 
-    await expect(compileCached(module, counting.compiler, cache, options)).rejects.toThrow("store full");
+    await expect(compileCached(module, counting.compiler, cache, options, NO_FILES)).rejects.toThrow("store full");
     expect(counting.transformed).toEqual([module.compilePath]);
   });
 });
@@ -481,13 +506,13 @@ describe("an async cache", () => {
 describe("the compiled-file format", () => {
   test("is the version a persistent cache keys by", () => {
     // The key lists next to it fail the typecheck when CompiledFile's shape changes.
-    expect(COMPILED_FILE_FORMAT).toBe("1");
+    expect(COMPILED_FILE_FORMAT).toBe("2");
   });
 });
 
 describe("createCompileCache, the bound", () => {
   function entryOf(source: string, code: string | null = null): CompiledFile {
-    return { source, kind: "js", code, importMetaEnv: false, specifiers: [], envNames: null, styles: null, scripts: [], annotated: false, scopedStyleStrategy: undefined, compressHTML: undefined, trailingSlash: undefined, globs: [], mdx: undefined, componentPaths: [] };
+    return { source, kind: "js", code, importMetaEnv: false, specifiers: [], envNames: null, styles: null, scripts: [], annotated: false, scopedStyleStrategy: undefined, compressHTML: undefined, trailingSlash: undefined, globs: [], mdx: undefined, componentPaths: [], styleImports: {} };
   }
 
   function retained(entry: CompiledFile, maxBytes: number): boolean {

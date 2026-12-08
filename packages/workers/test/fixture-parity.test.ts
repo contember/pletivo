@@ -313,6 +313,16 @@ describe("byte parity with pletivo build", () => {
     60_000,
   );
 
+  test(
+    "a <style> @import is inlined and scoped as the build does it",
+    async () => {
+      const { ok, output } = await localParity("tests/fixture-astro-style-import");
+      expect(output).toContain("1/1 byte-identical");
+      expect(ok).toBe(true);
+    },
+    60_000,
+  );
+
   test.skipIf(!HAS_TAILWIND)(
     "the Tailwind fixture agrees on every byte except how the CSS is delivered",
     async () => {

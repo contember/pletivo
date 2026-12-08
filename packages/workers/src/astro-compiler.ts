@@ -25,9 +25,21 @@ export interface RawCompilerApi {
   parse(source: string, options: ParseOptions): { ast: string; diagnostics: DiagnosticMessage[] };
 }
 
+/**
+ * A `<style>` body, as the compiler hands it to `preprocessStyle`, to what that answers for it.
+ * Data, unlike the callback, so it crosses to a compiler isolate.
+ */
+export type PreprocessedStyles = Readonly<Record<string, string>>;
+
+/** `TransformOptions` with the styles preprocessed ahead, rather than by a callback. */
+export interface PletivoTransformOptions extends Omit<TransformOptions, "preprocessStyle"> {
+  /** A body without an entry compiles as written. */
+  preprocessedStyles?: PreprocessedStyles;
+}
+
 /** Promise-returning wrappers, matching what `@astrojs/compiler` exports on other hosts. */
 export interface AstroCompiler {
-  transform(source: string, options?: TransformOptions): Promise<TransformResult>;
+  transform(source: string, options?: PletivoTransformOptions): Promise<TransformResult>;
   parse(source: string, options?: ParseOptions): Promise<ParseResult>;
 }
 
@@ -35,17 +47,30 @@ export interface AstroCompiler {
  * The transform options that cross to a compiler isolate: data only. A function cannot
  * cross, so there every import resolves to its own specifier, which is what Pletivo asks.
  */
-export type AstroTransformOptions = Omit<TransformOptions, "resolvePath" | "preprocessStyle">;
+export type AstroTransformOptions = Omit<PletivoTransformOptions, "resolvePath">;
 
 /** `options` as they cross to a compiler isolate. See `AstroTransformOptions`. */
-export function transformData(options: TransformOptions): AstroTransformOptions {
-  const { resolvePath: _resolvePath, preprocessStyle: _preprocessStyle, ...data } = options;
+export function transformData(options: PletivoTransformOptions): AstroTransformOptions {
+  const { resolvePath: _resolvePath, ...data } = options;
   return data;
 }
 
 /** The options a compiler isolate calls the Go program with. See `AstroTransformOptions`. */
 export function goTransformOptions(options: AstroTransformOptions): TransformOptions {
-  return { ...options, resolvePath: async (specifier) => specifier };
+  return goOptions({ ...options, resolvePath: async (specifier) => specifier });
+}
+
+/** `options` as the Go program takes them: `preprocessedStyles` answered through `preprocessStyle`. */
+function goOptions(options: PletivoTransformOptions): TransformOptions {
+  const { preprocessedStyles, ...rest } = options;
+  if (preprocessedStyles === undefined || Object.keys(preprocessedStyles).length === 0) return rest;
+  return {
+    ...rest,
+    // A promise every time: the Go program awaits the answer, and panics on a `null` one.
+    preprocessStyle: async (content) => ({
+      code: Object.hasOwn(preprocessedStyles, content) ? preprocessedStyles[content] : content,
+    }),
+  };
 }
 
 function isRawCompilerApi(value: unknown): value is RawCompilerApi {
@@ -98,7 +123,7 @@ export function rawApi(wasm: WebAssembly.Module): RawCompilerApi {
 export function createAstroCompiler(wasm: WebAssembly.Module): AstroCompiler {
   return {
     async transform(source, options = {}) {
-      return rawApi(wasm).transform(source, options);
+      return rawApi(wasm).transform(source, goOptions(options));
     },
     async parse(source, options = {}) {
       const result = rawApi(wasm).parse(source, options);
