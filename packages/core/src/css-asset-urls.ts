@@ -59,13 +59,13 @@ export function splitCssAssetRef(ref: string): CssAssetRef {
 }
 
 /**
- * Whether a reference is a file whatever its size. A fragment cannot survive being turned into
- * a `data:` URI — Vite applies the same exception, before the limit. Decided per reference: the
- * same target without a fragment may still be inlined.
+ * Whether a reference is a file whatever its size: an SVG with a fragment, which selects a
+ * sub-resource a `data:` URI cannot address. Vite's exception, before the limit; a font's
+ * `?#iefix` is still inlined. Decided per reference: the same target without a fragment may be.
  */
 export function needsCssAssetFile(ref: CssAssetRef): boolean {
   // Also after a query: `?v=2#i`.
-  return ref.suffix.includes("#");
+  return ref.file.toLowerCase().endsWith(".svg") && ref.suffix.includes("#");
 }
 
 /** Whether a target is left for the bundler to inline. */

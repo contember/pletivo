@@ -49,7 +49,7 @@ export function configureImportGraphCompilers(compilers: readonly FrameworkCompi
 	frameworkCompilers = compilers;
 }
 
-const WALKABLE_SOURCE_EXTS = new Set([".md", ".mdx", ".astro", ".tsx", ".ts", ".jsx", ".js", ".mjs", ".cjs"]);
+const WALKABLE_SOURCE_EXTS = new Set([".md", ".mdx", ".astro", ".tsx", ".ts", ".mts", ".cts", ".jsx", ".js", ".mjs", ".cjs"]);
 
 /**
  * True for file extensions whose contents can pull in further static
@@ -178,7 +178,9 @@ async function scanImportsOf(file: string): Promise<Set<string>> {
 
 	const out = new Set<string>();
 	// Missing ones too: their fingerprint changes when the file appears, and the page must render it.
-	for (const asset of cssAssets) out.add(asset);
+	for (const asset of cssAssets) {
+		if (!(await isDirectory(asset))) out.add(asset);
+	}
 	for (const { path: spec } of raw) {
 		for (const resolved of await resolveSpecifier(spec, file)) out.add(resolved);
 	}
@@ -250,8 +252,16 @@ async function resolveSpecifier(specifier: string, importer: string): Promise<st
 	return resolved.filter((file) => !file.includes("/node_modules/") && (!projectRoot || file.startsWith(projectRoot)));
 }
 
-/** Bun's extensions, then the ones only pletivo's loaders resolve. */
-const RESOLVE_EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".astro", ".mjs", ".cjs", ".json", ".css", ".scss", ".sass"];
+/** Bun's extensions in Bun's order, then the ones only pletivo's loaders resolve. */
+const RESOLVE_EXTENSIONS = [".tsx", ".jsx", ".mts", ".ts", ".mjs", ".js", ".cts", ".cjs", ".json", ".astro", ".css", ".scss", ".sass"];
+
+/** The TypeScript sources Bun tries for a missing `.js`-family file, in its order: `./util.js` → `util.ts`. */
+const TS_TWINS: Readonly<Record<string, readonly string[]>> = {
+	".js": [".ts", ".tsx"],
+	".jsx": [".ts", ".tsx"],
+	".mjs": [".mts"],
+	".cjs": [".cts"],
+};
 
 /**
  * The file an absolute candidate names, as Bun resolves it: the file, then extensions, then a
@@ -260,6 +270,11 @@ const RESOLVE_EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".astro", ".mjs", ".cj
  */
 async function resolveFile(candidate: string, followMain: boolean): Promise<string[]> {
 	if (await isFile(candidate)) return [candidate];
+	const spelled = path.extname(candidate);
+	for (const twin of TS_TWINS[spelled] ?? []) {
+		const source = candidate.slice(0, -spelled.length) + twin;
+		if (await isFile(source)) return [source];
+	}
 	for (const ext of RESOLVE_EXTENSIONS) {
 		if (await isFile(candidate + ext)) return [candidate + ext];
 	}
@@ -281,6 +296,14 @@ async function packageMain(manifest: string): Promise<string | null> {
 		return typeof main === "string" && main !== "" ? main : null;
 	} catch {
 		return null;
+	}
+}
+
+async function isDirectory(p: string): Promise<boolean> {
+	try {
+		return (await fs.stat(p)).isDirectory();
+	} catch {
+		return false;
 	}
 }
 

@@ -35,8 +35,9 @@ export function clearUrlAssets(): void {
 
 /** Where the dev server serves a source file as it is on disk (`/@asset/`). */
 export function devAssetUrl(fsPath: string): string {
-  // Encoded: a CSS `url("…")` holds it, and `&`, `+`, `#` or `%` in a path would cut the query short.
-  return withBase(`/@asset/${encodeURIComponent(path.basename(fsPath))}?f=${encodeURIComponent(fsPath)}`);
+  // Encoded: a CSS `url("…")` holds it, and `&`, `+`, `#` or `%` in a path would cut the query short. `/` stays readable.
+  const f = encodeURIComponent(fsPath).replaceAll("%2F", "/");
+  return withBase(`/@asset/${encodeURIComponent(path.basename(fsPath))}?f=${f}`);
 }
 
 /**

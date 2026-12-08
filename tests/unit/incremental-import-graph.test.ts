@@ -67,6 +67,22 @@ describe("collectStaticDeps", () => {
 		expect([...deps].sort()).toEqual([entry, index].sort());
 	});
 
+	it("resolves a .js specifier to its TypeScript source, and .mjs to .mts, as Bun does", async () => {
+		const util = await write("util.ts", `import "./helper.mjs"; export const u = 1;`);
+		const helper = await write("helper.mts", `export const h = 1;`);
+		const entry = await write("page.ts", `import { u } from "./util.js"; export const x = u;`);
+		const deps = await collectStaticDeps(entry);
+		expect([...deps].sort()).toEqual([entry, util, helper].sort());
+	});
+
+	it("takes .tsx before .ts for an extensionless import, in Bun's order", async () => {
+		await write("Card.ts", `export const c = 1;`);
+		const tsx = await write("Card.tsx", `export const c = 2;`);
+		const entry = await write("page.ts", `import { c } from "./Card"; export const x = c;`);
+		const deps = await collectStaticDeps(entry);
+		expect([...deps].sort()).toEqual([entry, tsx].sort());
+	});
+
 	it("resolves an extensionless import to a .json file, as Bun does", async () => {
 		const data = await write("data.json", `{"title":"x"}`);
 		const entry = await write("page.ts", `import data from "./data"; export const x = data;`);

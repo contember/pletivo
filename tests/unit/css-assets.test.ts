@@ -72,6 +72,19 @@ describe("a #fragment reference", () => {
     expect(rewritten).toBe(`.b { mask: url("https://pletivo-asset-placeholder.invalid/assets/${name}?v=2#i"); }\n`);
   });
 
+  test("leaves a small non-SVG target inline, as Vite does: a font's ?#iefix", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "pletivo-css-assets-"));
+    try {
+      await fs.writeFile(path.join(dir, "f.eot"), "eot");
+      const options = { outDir: path.join(dir, "out"), publicPath: "/assets/" };
+      configureCssAssets(options);
+      const css = "@font-face { src: url(./f.eot?#iefix); }";
+      expect(await rewriteCssAssetUrls(path.join(dir, "site.css"), css, options)).toBe(css);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test("does not turn a later plain reference to the same small target into a file", async () => {
     const { rewritten, name } = await rewrite(".b { mask: url(./icons.svg#i); }\n.a { background: url(./icons.svg); }\n");
     expect(rewritten).toBe(
