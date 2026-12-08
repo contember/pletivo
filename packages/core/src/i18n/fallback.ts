@@ -103,6 +103,9 @@ function groupByLocalelessKey(
   for (const r of routes) {
     const detection = detectRouteLocale(r, i18n);
     if (!detection.locale) continue; // non-localized — skip fallback synthesis
+    // Under manual routing Astro keeps a path without a locale segment (`replaceOrKeep`): its
+    // fallback would be the page itself, so it is no source.
+    if (i18n.routing.manual && !detection.hasLocaleInPath) continue;
 
     const key = localelessPathname(r, detection.locale, detection.hasLocaleInPath);
     let group = groups.get(key);
@@ -387,7 +390,8 @@ export function resolveFallbackRoute(
     // (`src/pages/start.astro` → `/start`). The first one that
     // findRoute accepts AND resolves back to the source locale wins.
     const isDefault = sourceLocale.code === i18n.defaultLocale.code;
-    const allowUnprefixed = isDefault && !i18n.routing.prefixDefaultLocale;
+    // Under manual routing a page without a locale segment is no source, as in the build.
+    const allowUnprefixed = isDefault && !i18n.routing.prefixDefaultLocale && !i18n.routing.manual;
 
     const candidatePathnames: string[] = [];
     // Prefixed candidate — always try it first so subdir conventions

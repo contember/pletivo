@@ -1,0 +1,5 @@
+---
+import { getRelativeLocaleUrl, normalizeTheLocale, pathHasLocale, toCodes, toPaths } from "astro:i18n";
+import { i18n } from "astro:config/client";
+---
+<p>en {getRelativeLocaleUrl("en", "start")} {String(pathHasLocale(Astro.url.pathname))} {String(pathHasLocale("/es-AR/x"))} {toCodes(i18n.locales).join(",")} {toPaths(i18n.locales).join(",")} {normalizeTheLocale("es_AR")}</p>

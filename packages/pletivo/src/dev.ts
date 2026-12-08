@@ -8,7 +8,8 @@ import { escapeStyleEnd } from "@pletivo/core/inline-style";
 import { collectionsOptionsFor, getContentBaseDirs, initCollections, runWithBunContentRuntime } from "./content/collection";
 import { resetIslandRegistry, getUsedIslands } from "@pletivo/runtime/island";
 import { runInPage, runWithRenderTracking, rewriteTarget, AstroCookies, MAX_REWRITE_DEPTH, type AstroResponse, type PageContext } from "@pletivo/runtime/astro-shim";
-import { callMiddleware, createMiddlewareContext, type RewrittenRoute } from "@pletivo/runtime/middleware";
+import { callMiddleware, createMiddlewareContext, pageRouteResponse, type RewrittenRoute } from "@pletivo/runtime/middleware";
+import { REROUTE_DIRECTIVE_HEADER, ROUTE_TYPE_HEADER } from "@pletivo/runtime/route-headers";
 import { hydrationScript } from "@pletivo/runtime/hydration";
 import { finalizeIslandScripts } from "@pletivo/runtime/astro-islands/index";
 import { hmrClientScript } from "@pletivo/runtime/hmr-client";
@@ -425,8 +426,10 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
         "Astro.rewrite() cannot be used if the request body has already been read. If you need to read the body, first clone the request.",
       );
     }
-    // As Astro's `copyRequest`: the rewriting request, body included, at the target's URL.
-    const targetRequest = payloadRequest ?? new Request(new URL(target, req.url), req);
+    // As Astro's `copyRequest`: the rewriting request, body included, at the target's URL under the base.
+    const targetUrl = new URL(target, req.url);
+    if (stripBase(targetUrl.pathname) === null) targetUrl.pathname = withBase(targetUrl.pathname);
+    const targetRequest = payloadRequest ?? new Request(targetUrl, req);
     const routePath = rewriteRoutePath(target);
     for (const route of routes) {
       const params = matchRoute(route, routePath);
@@ -548,8 +551,14 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       const astroCookies = rewrittenFrom?.cookies ?? new AstroCookies(request);
       const locals = rewrittenFrom?.locals ?? {};
       const clientAddress = rewrittenFrom?.clientAddress ?? clientAddressOf(request);
+      const requestUrl = new URL(request.url);
+      // The path as requested, base and trailing slash included, as Astro's; set on the origin, so a
+      // path starting with `//` stays a path.
+      const url = new URL(origin);
+      url.pathname = requestUrl.pathname;
+      url.search = requestUrl.search;
       const pageContext = {
-        url: new URL(pathname || "/", origin),
+        url,
         site: siteUrl,
         params,
         request,
@@ -573,7 +582,14 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       const onRequest = rewrittenFrom?.withoutMiddleware
         ? null
         : await loadProjectMiddleware(projectRoot, config.srcDir, astroHost?.addedMiddleware ?? null, getDevVersion());
-      if (onRequest === null) return await renderBody();
+      if (onRequest === null) {
+        const outcome = await renderBody();
+        // The target of a middleware's `next(payload)`: a page's response, as the middleware sees Astro's.
+        if (!rewrittenFrom?.withoutMiddleware || outcome === null || !outcome.ok) return outcome;
+        return "raw" in outcome
+          ? { ok: true, raw: pageRouteResponse(outcome.raw, routePathOf(route), false) }
+          : { ...outcome, served: pageRouteResponse(htmlOutcomeResponse(outcome), routePathOf(route), true) };
+      }
       // The page's own render is the last `next()`; kept, so a page the middleware passes through
       // is served as one (error snapshots included), not as an opaque Response.
       const page: { outcome?: RenderOutcome; response?: Response } = {};
@@ -594,9 +610,15 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
         if (outcome === null) return new Response(null, { status: 404 });
         if (!outcome.ok) throw outcome.error;
         page.outcome = outcome;
-        page.response = "raw" in outcome ? outcome.raw : htmlOutcomeResponse(outcome);
+        page.response = "raw" in outcome
+          ? pageRouteResponse(outcome.raw, routePathOf(route), false)
+          : pageRouteResponse(htmlOutcomeResponse(outcome), routePathOf(route), true);
         return page.response;
       });
+      // Astro's internal headers stop at the middleware.
+      for (const header of [ROUTE_TYPE_HEADER, REROUTE_DIRECTIVE_HEADER]) {
+        if (response.headers.has(header)) response.headers.delete(header);
+      }
       const served = withContextCookies(response, astroCookies);
       if (page.outcome !== undefined && "html" in page.outcome && response === page.response) {
         return { ...page.outcome, served };
