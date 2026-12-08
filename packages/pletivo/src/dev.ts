@@ -8,7 +8,8 @@ import { escapeStyleEnd } from "@pletivo/core/inline-style";
 import { collectionsOptionsFor, getContentBaseDirs, initCollections, runWithBunContentRuntime } from "./content/collection";
 import { resetIslandRegistry, getUsedIslands } from "@pletivo/runtime/island";
 import { runInPage, runWithRenderTracking, rewriteTarget, AstroCookies, MAX_REWRITE_DEPTH, type AstroResponse, type PageContext } from "@pletivo/runtime/astro-shim";
-import { callMiddleware, createMiddlewareContext, type RewrittenRoute } from "@pletivo/runtime/middleware";
+import { callMiddleware, createMiddlewareContext, pageRouteResponse, type RewrittenRoute } from "@pletivo/runtime/middleware";
+import { REROUTE_DIRECTIVE_HEADER, ROUTE_TYPE_HEADER } from "@pletivo/runtime/route-headers";
 import { hydrationScript } from "@pletivo/runtime/hydration";
 import { finalizeIslandScripts } from "@pletivo/runtime/astro-islands/index";
 import { hmrClientScript } from "@pletivo/runtime/hmr-client";
@@ -594,9 +595,15 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
         if (outcome === null) return new Response(null, { status: 404 });
         if (!outcome.ok) throw outcome.error;
         page.outcome = outcome;
-        page.response = "raw" in outcome ? outcome.raw : htmlOutcomeResponse(outcome);
+        page.response = "raw" in outcome
+          ? pageRouteResponse(outcome.raw, routePathOf(route), false)
+          : pageRouteResponse(htmlOutcomeResponse(outcome), routePathOf(route), true);
         return page.response;
       });
+      // Astro's internal headers stop at the middleware.
+      for (const header of [ROUTE_TYPE_HEADER, REROUTE_DIRECTIVE_HEADER]) {
+        if (response.headers.has(header)) response.headers.delete(header);
+      }
       const served = withContextCookies(response, astroCookies);
       if (page.outcome !== undefined && "html" in page.outcome && response === page.response) {
         return { ...page.outcome, served };

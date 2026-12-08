@@ -57,6 +57,11 @@ export interface ResolvedI18nRouting {
    *     URL
    */
   fallbackType: "rewrite" | "redirect";
+  /**
+   * `routing: "manual"`: Astro adds no i18n middleware, and the project's own middleware
+   * routes with `astro:i18n`'s manual-routing helpers, which throw under any other strategy.
+   */
+  manual: boolean;
 }
 
 export interface ResolvedI18nConfig {
@@ -71,6 +76,10 @@ export interface ResolvedI18nConfig {
    */
   rawDefaultLocale: string;
   locales: ResolvedI18nLocale[];
+  /** `i18n.locales` as written: Astro's manual-routing helpers match a string locale and an object's `path` differently. */
+  rawLocales: Array<string | { path: string; codes: string[] }>;
+  /** `i18n.fallback` as written, which `redirectToFallback` keys by URL segment, as Astro's does. */
+  rawFallback: Record<string, string> | undefined;
   byCode: Map<string, ResolvedI18nLocale>;
   byPath: Map<string, ResolvedI18nLocale>;
   routing: ResolvedI18nRouting;
@@ -119,6 +128,7 @@ export function resolveI18nConfig(
     // Astro's schema defaults it to "redirect"; `routing: "manual"` rewrites (`toFallbackType`).
     fallbackType:
       raw.routing === "manual" || userRouting.fallbackType === "rewrite" ? "rewrite" : "redirect",
+    manual: raw.routing === "manual",
   };
 
   const fallback: Record<string, string> = {};
@@ -140,6 +150,8 @@ export function resolveI18nConfig(
     defaultLocale,
     rawDefaultLocale: raw.defaultLocale,
     locales,
+    rawLocales: raw.locales,
+    rawFallback,
     byCode,
     byPath,
     routing,

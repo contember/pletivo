@@ -32,7 +32,7 @@ import { registerMdxPlugin, configureMdx, resolveMdxOptions } from "./mdx-plugin
 import { configureMdModules, registerMdPlugin } from "./md-plugin";
 import { configureImportMetaGlob } from "./import-meta-glob";
 import { initAstroHost, buildAstroRoutes, loadProjectMiddleware, middlewareEntrypoints, type PletivoRouteWithPaths } from "./astro-host";
-import { callMiddleware, createMiddlewareContext, type MiddlewareHandler, type RewritePayload, type RewrittenRoute } from "@pletivo/runtime/middleware";
+import { callMiddleware, createMiddlewareContext, pageRouteResponse, type MiddlewareHandler, type RewritePayload, type RewrittenRoute } from "@pletivo/runtime/middleware";
 import { ProjectConfigError, srcDirMismatch } from "./astro-host/config-loader";
 import { bundlePageScripts } from "./astro-host/page-scripts";
 import { resolveI18nConfig } from "@pletivo/core/i18n/config";
@@ -460,10 +460,10 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
         return (await resolveRewrite(rewriteTarget(payload), depth, pageContext, false, request)) ?? new Response(null, { status: 404 });
       }
       const rendered = await invokeComponent(component, props, ctx);
-      if (rendered instanceof Response) return rendered;
+      if (rendered instanceof Response) return pageRouteResponse(rendered, routePattern, pageResponses.has(rendered));
       if (rendered === null) return new Response(null, { status: pageContext.response?.status ?? 200 });
       pageRenders.add(pageContext);
-      return pageResponse(rendered, pageContext);
+      return pageRouteResponse(pageResponse(rendered, pageContext), routePattern, true);
     });
   }
 
@@ -523,10 +523,10 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
         if (rendered === null) continue;
         if (rendered instanceof Response) {
           // A redirect, a further rewrite or a loop's 508: the rewriting page answers with it, as in Astro.
-          response = rendered;
+          response = pageRouteResponse(rendered, routePathOf(route), pageResponses.has(rendered));
         } else {
           pageRenders.add(ctx.__pageContext);
-          response = pageResponse(rendered, ctx.__pageContext);
+          response = pageRouteResponse(pageResponse(rendered, ctx.__pageContext), routePathOf(route), true);
         }
       }
       if (pageRenders.has(ctx.__pageContext)) {

@@ -4,6 +4,7 @@
  */
 
 import { AstroCookies, pageRewrite, type PageContext, type RewritePayload } from "./astro-shim";
+import { REROUTE_DIRECTIVE_HEADER, ROUTE_TYPE_HEADER } from "./route-headers";
 
 export type { RewritePayload };
 
@@ -13,8 +14,24 @@ export interface MiddlewareContext {
   url: URL;
   params: Record<string, string | undefined>;
   locals: Record<string, unknown>;
+  currentLocale: string | undefined;
+  redirect(path: string, status?: number): Response;
   rewrite(payload: RewritePayload): Promise<Response>;
   [key: string]: unknown;
+}
+
+/**
+ * A page's response as Astro's render gives it to middleware: marked as a page, and an error
+ * page's as one i18n routing lets through. A response the page returned is copied, its headers may
+ * be immutable.
+ */
+export function pageRouteResponse(response: Response, routePattern: string, owned: boolean): Response {
+  const marked = owned
+    ? response
+    : new Response(response.body, { status: response.status, statusText: response.statusText, headers: response.headers });
+  marked.headers.set(ROUTE_TYPE_HEADER, "page");
+  if (routePattern === "/404" || routePattern === "/500") marked.headers.set(REROUTE_DIRECTIVE_HEADER, "no");
+  return marked;
 }
 
 export type MiddlewareNext = (payload?: RewritePayload) => Promise<Response>;

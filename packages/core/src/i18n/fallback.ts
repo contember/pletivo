@@ -103,6 +103,9 @@ function groupByLocalelessKey(
   for (const r of routes) {
     const detection = detectRouteLocale(r, i18n);
     if (!detection.locale) continue; // non-localized — skip fallback synthesis
+    // Under manual routing Astro keeps a path without a locale segment (`replaceOrKeep`): its
+    // fallback would be the page itself, so it is no source.
+    if (i18n.routing.manual && !detection.hasLocaleInPath) continue;
 
     const key = localelessPathname(r, detection.locale, detection.hasLocaleInPath);
     let group = groups.get(key);
