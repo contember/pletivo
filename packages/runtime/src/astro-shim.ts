@@ -352,6 +352,8 @@ export interface PageContext {
   clientAddress?: string;
   /** The project's `compressHTML`, for the page `Astro.redirect` turns into. Default true, as Astro's. */
   compressHTML?: boolean;
+  /** `Astro.originPathname`: the path before any rewrite, without the base. Defaults to `url`'s path. */
+  originPathname?: string;
 }
 
 type SlotFn = (...args: unknown[]) => unknown;
@@ -431,6 +433,7 @@ function makeResult(pageContext: PageContext = {}): AstroResult {
         site: normalizedPageContext.site,
         params: normalizedPageContext.params || {},
         generator: "pletivo",
+        originPathname: normalizedPageContext.originPathname ?? new URL(request.url).pathname,
         currentLocale: normalizedPageContext.currentLocale,
         preferredLocale: normalizedPageContext.preferredLocale,
         preferredLocaleList: normalizedPageContext.preferredLocaleList ?? [],

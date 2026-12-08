@@ -127,6 +127,25 @@ export function compareRoutes(a: Route, b: Route): number {
 }
 
 /** A route as Astro names it: `/blog/[slug]`, `/[...rest]`, `/`. */
+/** Astro's `DEFAULT_404_ROUTE`: what renders for a path no route matches when the project has no 404 page. */
+export const DEFAULT_404_ROUTE: Route = {
+  file: "404.astro",
+  segments: [{ type: "static", value: "404" }],
+  isDynamic: false,
+  priority: 0,
+  isEndpoint: false,
+};
+
+/**
+ * Astro's `setOriginPathname`: the path a page was requested at, without the base, ending with `/`
+ * when `append` (Astro's `shouldAppendForwardSlash`) says so. What `Astro.originPathname` reads.
+ */
+export function originPathname(pathname: string, append: boolean): string {
+  if (pathname === "" || pathname === "/") return "/";
+  if (append) return pathname.endsWith("/") ? pathname : `${pathname}/`;
+  return pathname.replace(/\/+$/, "") || "/";
+}
+
 export function routePath(route: Route): string {
   const parts = route.segments.map((segment) =>
     segment.type === "static" ? segment.value : segment.type === "param" ? `[${segment.value}]` : `[...${segment.value}]`,

@@ -1,0 +1,4 @@
+---
+const { seen, later, helpers } = Astro.locals;
+---
+<p>target {Astro.url.pathname} origin={Astro.originPathname} seen={seen} later={later} helpers={helpers}</p>

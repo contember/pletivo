@@ -2,13 +2,13 @@ import path from "path";
 import fs from "fs";
 import { watch } from "fs";
 import { scanRoutes } from "./router";
-import { matchRoute, resolveScriptRoute, routePath as routePathOf, type Route, type RouteParams, type StaticPath } from "@pletivo/core/router";
+import { DEFAULT_404_ROUTE, matchRoute, originPathname, resolveScriptRoute, routePath as routePathOf, type Route, type RouteParams, type StaticPath } from "@pletivo/core/router";
 import { createPaginate } from "@pletivo/core/paginate";
 import { escapeStyleEnd } from "@pletivo/core/inline-style";
 import { collectionsOptionsFor, getContentBaseDirs, initCollections, runWithBunContentRuntime } from "./content/collection";
 import { resetIslandRegistry, getUsedIslands } from "@pletivo/runtime/island";
 import { runInPage, runWithRenderTracking, rewriteTarget, AstroCookies, MAX_REWRITE_DEPTH, type AstroResponse, type PageContext } from "@pletivo/runtime/astro-shim";
-import { callMiddleware, createMiddlewareContext, pageRouteResponse, type RewrittenRoute } from "@pletivo/runtime/middleware";
+import { callMiddleware, createMiddlewareContext, pageRouteResponse, sequence, type MiddlewareHandler, type RewrittenRoute } from "@pletivo/runtime/middleware";
 import { REROUTE_DIRECTIVE_HEADER, ROUTE_TYPE_HEADER } from "@pletivo/runtime/route-headers";
 import { hydrationScript } from "@pletivo/runtime/hydration";
 import { finalizeIslandScripts } from "@pletivo/runtime/astro-islands/index";
@@ -35,6 +35,7 @@ import {
   pluginLoad,
   pluginResolveId,
   loadProjectMiddleware,
+  middlewareEntrypoints,
   type SetupFailure,
 } from "./astro-host";
 import { resolveConfigWatchFiles, watchConfigFiles, type ConfigWatcher } from "./dev-config-watch";
@@ -46,8 +47,9 @@ import { createCdnImageServer } from "./dev-cdn-image";
 import { parseRemoteImagePolicy } from "./dev-remote-image";
 import { describeConfigChange, isSupervisedChild, RESTART_EXIT_CODE } from "./dev-supervisor";
 import { resolveI18nConfig } from "@pletivo/core/i18n/config";
-import { computeCurrentLocale, parsePreferredLocales } from "@pletivo/core/i18n/helpers";
+import { computeCurrentLocale, parsePreferredLocales, shouldAppendForwardSlash } from "@pletivo/core/i18n/helpers";
 import { setI18nRuntimeState } from "@pletivo/core/i18n/virtual-module";
+import { notFoundPageHtml } from "@pletivo/core/not-found-page";
 import { forgetImageProbe, setImageMode, setSharpResolveBase } from "./image";
 import { setUrlAssetMode } from "./url-asset";
 import { serveSourceCssAssetsInDev } from "./css-assets";
@@ -402,6 +404,17 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
     withoutMiddleware?: boolean;
     /** The rewriting request's client: the target's request is a copy, which has no socket. */
     clientAddress?: string;
+    /** The rewriting page's path, the target's `Astro.originPathname`. */
+    originPathname?: string;
+    /** The target's `Astro.currentLocale` when it is not its own, as for an i18n fallback. */
+    localeOverride?: string;
+  }
+
+  /** Astro's `setOriginPathname` for a page requested at `url`: its path without the base. */
+  function originPathOf(url: URL): string {
+    const pathname = stripBase(url.pathname) ?? url.pathname;
+    if (!astroHost) return pathname;
+    return originPathname(pathname, shouldAppendForwardSlash(astroHost.config.trailingSlash, astroHost.config.build.format));
   }
 
   /**
@@ -414,7 +427,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
     context: RewriteContext,
     /** The payload when it was a `Request`: Astro renders the target with it as it is. */
     payloadRequest?: Request,
-  ): Promise<Response | null> {
+  ): Promise<Response> {
     if (context.depth > MAX_REWRITE_DEPTH) {
       // Astro's answer to a rewrite loop.
       return new Response("Loop Detected", {
@@ -440,12 +453,39 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
         params,
         routePath,
         targetRequest,
-        undefined,
+        context.localeOverride,
         context,
       );
       if (response !== null) return response;
     }
-    return null;
+    // As Astro: a path no route matches renders the 404 route, or Astro's default 404 page.
+    const notFound = routes.find((route) => !route.isDynamic && matchRoute(route, "/404") !== null);
+    if (notFound !== undefined) {
+      const response = await resolveRoute(notFound, {}, routePath, targetRequest, undefined, context);
+      if (response !== null) return response;
+    }
+    const defaultPage = defaultNotFoundModule(target.split("?")[0] || "/");
+    return (await resolveRoute(DEFAULT_404_ROUTE, {}, routePath, targetRequest, undefined, context, defaultPage)) ?? defaultPage.default();
+  }
+
+  /** A route pletivo answers itself, with no file to load. `page`: whether Astro's middleware sees it as a page. */
+  interface BuiltinRoute {
+    default: () => Response;
+    page: boolean;
+  }
+
+  /** Where Astro's i18n middleware, run before the project's, sends a request for a missing localized page. */
+  interface FallbackTarget {
+    mode: "rewrite" | "redirect";
+    to: string;
+  }
+
+  /** Astro's default 404 page as a route module. */
+  function defaultNotFoundModule(pathname: string): BuiltinRoute {
+    return {
+      default: () => new Response(notFoundPageHtml(pathname), { status: 404, headers: { "Content-Type": "text/html" } }),
+      page: true,
+    };
   }
 
   /** As Astro: a target under the base is routed without it. */
@@ -456,13 +496,14 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
   }
 
   /** The route a URL renders, whose params and pattern a middleware `sequence` step passes on after a rewrite. */
-  function routeAt(url: URL): RewrittenRoute | null {
+  function routeAt(url: URL): RewrittenRoute {
     const routed = rewriteRoutePath(url.pathname);
     for (const route of routes) {
       const params = matchRoute(route, routed);
       if (params !== null) return { params, routePattern: routePathOf(route) };
     }
-    return null;
+    // As Astro: no route matches, so the 404 route renders.
+    return { params: {}, routePattern: "/404" };
   }
 
   /**
@@ -503,23 +544,52 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
     localeOverride?: string,
     /** Set when this render is the target of an `Astro.rewrite`. */
     rewrittenFrom?: RewriteContext,
+    /** A route pletivo answers itself, a config redirect or Astro's default 404 page: no file to load. */
+    builtin?: BuiltinRoute,
+    fallback?: FallbackTarget,
   ): Promise<RenderOutcome | null> {
     const fullPath = path.join(pagesDir, route.file);
 
     try {
-      await assertPageLayoutSupported(fullPath, projectRoot);
-      const importPath = fullPath + `?v=${getDevVersion()}`;
-      const mod = await import(importPath);
-      // Non-.astro page modules don't hit the astro plugin's onLoad, so
-      // collect their CSS side-effect imports here for /__styles.css.
-      await collectPageModuleCss(fullPath, `page:${route.file}`);
-      if (resolveScriptRoute(route, mod).isEndpoint) {
+      let mod: Record<string, unknown>;
+      if (builtin === undefined) {
+        await assertPageLayoutSupported(fullPath, projectRoot);
+        mod = await import(fullPath + `?v=${getDevVersion()}`);
+        // Non-.astro page modules don't hit the astro plugin's onLoad, so
+        // collect their CSS side-effect imports here for /__styles.css.
+        await collectPageModuleCss(fullPath, `page:${route.file}`);
+      } else {
+        mod = { default: builtin.default };
+      }
+      const isEndpoint = builtin === undefined && resolveScriptRoute(route, mod).isEndpoint;
+      const projectMiddleware = rewrittenFrom?.withoutMiddleware
+        ? null
+        : await loadProjectMiddleware(projectRoot, config.srcDir, astroHost?.addedMiddleware ?? null, getDevVersion());
+      // As Astro's i18n middleware for a fallback route: an answer of 300 or more becomes a redirect,
+      // or a rewrite to the source page, which keeps the locale the fallback route had.
+      const fallbackStep: MiddlewareHandler | null = fallback === undefined ? null : async (context, next) => {
+        const response = await next();
+        const type = response.headers.get(ROUTE_TYPE_HEADER);
+        if (response.status < 300 || (type !== "page" && type !== "fallback")) return response;
+        if (fallback.mode === "redirect") return new Response(null, { status: 302, headers: { Location: fallback.to } });
+        return await resolveRewrite(fallback.to, request, {
+          depth: (rewrittenFrom?.depth ?? 0) + 1,
+          response: astroResponse,
+          cookies: astroCookies,
+          locals,
+          clientAddress,
+          originPathname: originPathOf(url),
+          localeOverride,
+        });
+      };
+      const onRequest = fallbackStep === null ? projectMiddleware : sequence(fallbackStep, projectMiddleware);
+      if (isEndpoint && onRequest === null) {
         const response = await serveEndpoint(route, params, pathname, request);
         return response ? { ok: true, raw: response } : null;
       }
       const component = mod.default;
-
-      if (typeof component !== "function") return null;
+      const handler = mod.GET;
+      if (isEndpoint ? typeof handler !== "function" : typeof component !== "function") return null;
 
       const props = await routeProps(route, mod, params);
       if (props === null) return null;
@@ -549,6 +619,14 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
         statusText: "OK",
         headers: new Headers(),
       };
+      // As Astro: the 404 route answers 404, as a request or a rewrite's target; any other target 200.
+      if (routePathOf(route) === "/404") {
+        astroResponse.status = 404;
+        astroResponse.statusText = "Not Found";
+      } else if (rewrittenFrom !== undefined) {
+        astroResponse.status = 200;
+        astroResponse.statusText = "OK";
+      }
       const astroCookies = rewrittenFrom?.cookies ?? new AstroCookies(request);
       const locals = rewrittenFrom?.locals ?? {};
       const clientAddress = rewrittenFrom?.clientAddress ?? clientAddressOf(request);
@@ -576,19 +654,18 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
             cookies: astroCookies,
             locals,
             clientAddress,
+            originPathname: originPathOf(url),
           }, payloadRequest),
         clientAddress,
+        originPathname: rewrittenFrom?.originPathname ?? originPathOf(url),
       };
 
-      const onRequest = rewrittenFrom?.withoutMiddleware
-        ? null
-        : await loadProjectMiddleware(projectRoot, config.srcDir, astroHost?.addedMiddleware ?? null, getDevVersion());
       if (onRequest === null) {
         const outcome = await renderBody();
         // The target of a middleware's `next(payload)`: a page's response, as the middleware sees Astro's.
         if (!rewrittenFrom?.withoutMiddleware || outcome === null || !outcome.ok) return outcome;
         return "raw" in outcome
-          ? { ok: true, raw: pageRouteResponse(outcome.raw, routePathOf(route), false) }
+          ? { ok: true, raw: builtin?.page === false ? outcome.raw : pageRouteResponse(outcome.raw, routePathOf(route), false) }
           : { ...outcome, served: pageRouteResponse(htmlOutcomeResponse(outcome), routePathOf(route), true) };
       }
       // The page's own render is the last `next()`; kept, so a page the middleware passes through
@@ -597,25 +674,54 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       const context = createMiddlewareContext(pageContext, props, routePathOf(route), routeAt);
       const response = await callMiddleware(onRequest, context, async (payload) => {
         if (payload !== undefined) {
-          const rewritten = await resolveRewrite(rewriteTarget(payload), request, {
+          return await resolveRewrite(rewriteTarget(payload), request, {
             depth: (rewrittenFrom?.depth ?? 0) + 1,
             response: astroResponse,
             cookies: astroCookies,
             locals,
             withoutMiddleware: true,
             clientAddress,
+            originPathname: originPathOf(url),
           }, payload instanceof Request ? payload : undefined);
-          return rewritten ?? new Response(null, { status: 404 });
+        }
+        if (isEndpoint && typeof handler === "function") {
+          // An endpoint's `GET()` gets the middleware's context, as Astro's `APIContext`.
+          const answered: unknown = await handler(context);
+          if (!(answered instanceof Response)) throw new Error(`${route.file}: endpoint GET() must return a Response`);
+          return answered;
         }
         const outcome = await renderBody();
         if (outcome === null) return new Response(null, { status: 404 });
         if (!outcome.ok) throw outcome.error;
         page.outcome = outcome;
         page.response = "raw" in outcome
-          ? pageRouteResponse(outcome.raw, routePathOf(route), false)
+          ? builtin?.page === false ? outcome.raw : pageRouteResponse(outcome.raw, routePathOf(route), false)
           : pageRouteResponse(htmlOutcomeResponse(outcome), routePathOf(route), true);
         return page.response;
       });
+      // As Astro's dev server: a 404 without a body, unless marked final, is answered by the 404 page,
+      // through the middleware again, with the same locals.
+      if (
+        rewrittenFrom === undefined &&
+        builtin === undefined &&
+        routePathOf(route) !== "/404" &&
+        response.status === 404 &&
+        response.body === null &&
+        response.headers.get(REROUTE_DIRECTIVE_HEADER) !== "no"
+      ) {
+        const notFoundRoute = routes.find((candidate) => !candidate.isDynamic && matchRoute(candidate, "/404") !== null);
+        const notFoundContext: RewriteContext = {
+          depth: 0,
+          response: { status: 404, statusText: "Not Found", headers: new Headers() },
+          cookies: astroCookies,
+          locals,
+          clientAddress,
+        };
+        const notFoundOutcome = notFoundRoute !== undefined
+          ? await renderPage(notFoundRoute, {}, pathname, request, undefined, notFoundContext)
+          : await renderPage(DEFAULT_404_ROUTE, {}, pathname, request, undefined, notFoundContext, defaultNotFoundModule(requestUrl.pathname));
+        if (notFoundOutcome !== null) return notFoundOutcome;
+      }
       // Astro's internal headers stop at the middleware.
       for (const header of [ROUTE_TYPE_HEADER, REROUTE_DIRECTIVE_HEADER]) {
         if (response.headers.has(header)) response.headers.delete(header);
@@ -627,6 +733,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       return { ok: true, raw: served };
 
       async function renderBody(): Promise<RenderOutcome | null> {
+        if (typeof component !== "function") return null;
         resetIslandRegistry();
         const { value: renderResult, renderedModules, tsxStyles } = await runWithRenderTracking(async () => {
           let r = runInPage(pageContext, () => component({ ...props, __pageContext: pageContext }));
@@ -925,15 +1032,12 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
     req: Request,
     localeOverride?: string,
     rewrittenFrom?: RewriteContext,
+    builtin?: BuiltinRoute,
+    fallback?: FallbackTarget,
   ): Promise<Response | null> {
-    // Endpoint routes bypass the HTML render pipeline entirely — their GET()
-    // owns the status and Content-Type, and the body must not be touched.
-    if (route.isEndpoint) {
-      return await serveEndpoint(route, params, pathname, req);
-    }
     // Rate-limited: covers a fix landing somewhere no watcher sees.
     await retrySetup(false);
-    const outcome = await renderPage(route, params, pathname, req, localeOverride, rewrittenFrom);
+    const outcome = await renderPage(route, params, pathname, req, localeOverride, rewrittenFrom, builtin, fallback);
     if (outcome === null) return null;
     const htmlHeaders = { "Content-Type": "text/html; charset=utf-8" };
     if (outcome.ok) {
@@ -1359,7 +1463,19 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       const routePath = pathname === "/" ? "/" : pathname.replace(/\/$/, "");
       // `redirects` from the Astro config, ahead of the page of the same route, as Astro dev answers them.
       const redirect = astroHost ? findConfigRedirect(configRedirects(astroHost.config, routes).redirects, routePath) : undefined;
-      if (redirect) return new Response(null, { status: redirect.status, headers: { Location: redirect.location } });
+      if (redirect) {
+        const answer = () => new Response(null, { status: redirect.status, headers: { Location: redirect.location } });
+        // As Astro: a redirect to another site skips the middleware, one to a path runs it.
+        if (/^https?:\/\//.test(redirect.location)) return answer();
+        const route: Route = {
+          file: `/${redirect.parts.join("/")}`,
+          segments: redirect.parts.map((value) => ({ type: "static", value })),
+          isDynamic: false,
+          priority: 0,
+          isEndpoint: false,
+        };
+        return (await resolveRoute(route, {}, routePath, req, undefined, undefined, { default: answer, page: false })) ?? answer();
+      }
       for (const route of routes) {
         const params = matchRoute(route, routePath);
         if (params !== null) {
@@ -1396,19 +1512,19 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
           astroBase,
         );
         if (fallback) {
-          if (fallback.mode === "redirect") {
-            return new Response(null, {
-              status: 302,
-              headers: { Location: fallback.redirectTo ?? "/" },
-            });
-          }
-          const response = await resolveRoute(
-            fallback.route,
-            fallback.params,
-            routePath,
-            req,
-            fallback.targetLocale,
-          );
+          // As Astro's dev server: the path renders the 404 route, through the middleware, and Astro's
+          // i18n middleware swaps the locale in the requested path, so its trailing slash stays.
+          const slash = fallback.sourcePathname !== "" && pathname.endsWith("/") ? "/" : "";
+          const target: FallbackTarget = {
+            mode: fallback.mode,
+            to: fallback.mode === "redirect"
+              ? `${fallback.redirectTo ?? "/"}${slash}${url.search}`
+              : `/${fallback.sourcePathname}${slash}${url.search}`,
+          };
+          const notFoundRoute = routes.find((route) => !route.isDynamic && matchRoute(route, "/404") !== null);
+          const response = notFoundRoute !== undefined
+            ? await resolveRoute(notFoundRoute, {}, routePath, req, fallback.targetLocale, undefined, undefined, target)
+            : await resolveRoute(DEFAULT_404_ROUTE, {}, routePath, req, fallback.targetLocale, undefined, defaultNotFoundModule(pathname), target);
           if (response !== null) return response;
         }
       }
@@ -1500,6 +1616,16 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
             }
           }
         }
+      }
+
+      // As Astro: with middleware, the 404 page (the project's or Astro's default) renders through it, at the requested URL.
+      if (notFoundPagePath === undefined && middlewareEntrypoints(projectRoot, config.srcDir, astroHost?.addedMiddleware ?? null).length > 0) {
+        const notFoundRoute = routes.find((route) => !route.isDynamic && matchRoute(route, "/404") !== null);
+        const routePathname = pathname === "/" ? "/" : pathname.replace(/\/$/, "");
+        const response = notFoundRoute !== undefined
+          ? await resolveRoute(notFoundRoute, {}, routePathname, req)
+          : await resolveRoute(DEFAULT_404_ROUTE, {}, routePathname, req, undefined, undefined, defaultNotFoundModule(pathname));
+        if (response !== null) return response;
       }
 
       // Custom 404 page
