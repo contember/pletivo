@@ -113,7 +113,9 @@ equal to a full one.
 
 Still different from Astro:
 
-- `pletivo dev` registers no page entries, so it serves the fallback in path order.
+- `pletivo dev` walks only the pages rendered so far in its process (PR #106). The served
+  page's own imports come in build's order; a file only unvisited pages import counts as
+  unimported and comes first, so the sheet can change as pages are visited.
 - CSS Modules and CSS from outside `src/` come after all source CSS: the page
   groups, and the shared sheet's unattributed part, follow `base`. That predates
   this change.
