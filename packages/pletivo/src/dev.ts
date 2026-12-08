@@ -13,7 +13,7 @@ import { finalizeIslandScripts } from "@pletivo/runtime/astro-islands/index";
 import { hmrClientScript } from "@pletivo/runtime/hmr-client";
 import { devCss } from "./css";
 import { extractAstroScopes, resolveScopedStyleStrategy } from "@pletivo/core/astro-host/scoped-style";
-import { configureScopedStyleStrategy, registerAstroPlugin, getAstroCssForPage, getHoistedScriptByHash, getAllHoistedScripts, hoistedScriptBunPlugin, hoistedEntrypoint, getHoistedBundleCache, setHoistedBundleCache, HOISTED_URL_PATH } from "./astro-plugin";
+import { configureScopedStyleStrategy, registerAstroPlugin, getAstroCssForPage, isAstroStyleImport, getHoistedScriptByHash, getAllHoistedScripts, hoistedScriptBunPlugin, hoistedEntrypoint, getHoistedBundleCache, setHoistedBundleCache, HOISTED_URL_PATH } from "./astro-plugin";
 import { bumpDevVersion, getDevVersion } from "@pletivo/core/dev-cache";
 import { pageDoctype } from "@pletivo/core/page-doctype";
 import { resolveCompressHTML } from "@pletivo/core/astro-host/compile-options";
@@ -1424,7 +1424,9 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       // as a client module may import it; one only the server reads reloads too, still correct.
       const isClientCode = /\.(js|jsx|ts|tsx|mjs|cjs|mts|cts|svelte|vue)$/i.test(filename);
       const isData = /\.(json|jsonc|json5|yaml|yml|toml)$/i.test(filename);
-      const hmrType = isCss ? "css" : isScss || isClientCode || isData ? "reload" : "html";
+      // A sheet a component's `<style>` inlined is in the page HTML, which a CSS update leaves as it was.
+      const inlinedInPage = isCss && isAstroStyleImport(path.join(srcDir, filename));
+      const hmrType = isCss && !inlinedInPage ? "css" : isScss || isClientCode || isData ? "reload" : "html";
       const clients = sockets.size + sseClients.size + pollWaiters.size;
       console.log(`  ${config.srcDir}/${filename} changed → ${hmrType} update (${clients} clients)`);
 

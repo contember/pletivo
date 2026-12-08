@@ -227,6 +227,23 @@ describe("e2e incremental rebuild", () => {
 		expect(html).toMatch(/url\("?\/assets\/later\.[0-9a-f]{8}\.svg"?\)/);
 	});
 
+	it("re-renders a page when a stylesheet its <style> @imports changes", async () => {
+		await write("styles/tone.css", `.tone { color: red; }\n`);
+		await write("src/components/Tone.astro", `<p class="tone">t</p>\n<style>@import "../../styles/tone.css";</style>\n`);
+		await write(
+			"src/pages/tone.astro",
+			`---\nimport Tone from "../components/Tone.astro";\n---\n<html><head><title>Tone</title></head><body><Tone /></body></html>\n`,
+		);
+		expect(runBuild().status).toBe(0);
+		expect(await fs.readFile(path.join(projectRoot, "dist", "tone", "index.html"), "utf8")).toMatch(/\.tone:where\(\.astro-\w+\)\{color:red\}/);
+
+		await write("styles/tone.css", `.tone { color: blue; }\n`);
+		const second = runBuild();
+		expect(second.status).toBe(0);
+		expect(second.stdout).toMatch(/1 rendered \+ 2 cached/);
+		expect(await fs.readFile(path.join(projectRoot, "dist", "tone", "index.html"), "utf8")).toMatch(/\.tone:where\(\.astro-\w+\)\{color:blue\}/);
+	});
+
 	it("--clean wipes the cache and forces every page to re-render", async () => {
 		expect(runBuild().status).toBe(0);
 		expect(runBuild().stdout).toMatch(/2 cached/);

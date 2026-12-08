@@ -1,0 +1,20 @@
+---
+import Card from "../components/Card.astro";
+---
+<html>
+  <head>
+    <style>
+      @import "../../styles/base.css";
+      @import url("../../styles/print.css") print;
+      @import "../../styles/theme.css" layer(theme);
+      @import "https://example.com/remote.css";
+      @import "../../styles/missing.css";
+      h1 { color: red; }
+    </style>
+  </head>
+  <body>
+    <h1 class="title">Title</h1>
+    <p class="lead">Lead</p>
+    <Card />
+  </body>
+</html>

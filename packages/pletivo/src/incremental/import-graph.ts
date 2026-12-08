@@ -2,6 +2,7 @@ import path from "node:path";
 import fs from "node:fs/promises";
 import { transform as astroTransform } from "@astrojs/compiler";
 import { relativeCssAssetRefs, splitCssAssetRef } from "@pletivo/core/css-asset-urls";
+import { inlineStyleImports } from "../style-imports";
 import { offeredSuffix, type FrameworkCompiler } from "@pletivo/core/framework-compile/types";
 import { compileMdModule } from "../md-plugin";
 
@@ -116,6 +117,8 @@ async function scanImportsOf(file: string): Promise<Set<string>> {
 	let scanExt = ext;
 	/** Files the module's own CSS names through `url()`: an `.astro` `<style>` lands in the cached page. */
 	let cssAssets: string[] = [];
+	/** Stylesheets an `.astro` `<style>` inlined, which land in the cached page too. */
+	const styleImports: string[] = [];
 
 	if (ext === ".astro") {
 		try {
@@ -123,6 +126,8 @@ async function scanImportsOf(file: string): Promise<Set<string>> {
 				filename: file,
 				sourcemap: false,
 				resolvePath: async (s) => s,
+				// As the loader compiles it: what a `<style>` `@import`s lands in the page too.
+				preprocessStyle: inlineStyleImports(file, styleImports),
 			});
 			const scriptSources = result.scripts.map((script) =>
 				script.type === "inline"
@@ -180,6 +185,9 @@ async function scanImportsOf(file: string): Promise<Set<string>> {
 	// Missing ones too: their fingerprint changes when the file appears, and the page must render it.
 	for (const asset of cssAssets) {
 		if (!(await isDirectory(asset))) out.add(asset);
+	}
+	for (const stylesheet of styleImports) {
+		if (!stylesheet.includes("/node_modules/") && (!projectRoot || stylesheet.startsWith(projectRoot))) out.add(stylesheet);
 	}
 	for (const { path: spec } of raw) {
 		for (const resolved of await resolveSpecifier(spec, file)) out.add(resolved);
