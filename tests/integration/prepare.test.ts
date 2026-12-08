@@ -434,6 +434,18 @@ describe("pletivo prepare", () => {
     expect(error.diagnostics.at(-1)?.reason).toContain("no portable module reference");
   });
 
+  test("refuses Astro middleware by name: the project's src/middleware and each addMiddleware()", async () => {
+    const error = await capturedPrepareError(path.join(fixtures, "fatal-middleware"));
+    expect(error.diagnostics).toEqual([
+      { source: "src/middleware.ts", hook: "middleware", reason: "Astro middleware is not run by the Workers host" },
+      {
+        source: "adds-middleware",
+        hook: "addMiddleware",
+        reason: "middleware ./src/added-middleware.ts is not run by the Workers host",
+      },
+    ]);
+  });
+
   test("carries i18n, trailingSlash and redirects, and lets pages import astro:i18n", async () => {
     const site = await prepare(path.join(fixtures, "routing"));
     expect(site.artifact.config).toEqual({

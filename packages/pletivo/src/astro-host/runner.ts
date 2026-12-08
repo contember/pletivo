@@ -29,7 +29,7 @@
  */
 
 import path from "path";
-import { pathToFileURL } from "url";
+import { fileURLToPath, pathToFileURL } from "url";
 import type {
   AstroConfig,
   AstroConfigSetupContext,
@@ -61,6 +61,13 @@ import {
 } from "./vite-plugins";
 import { stripTypes } from "../transpile";
 
+/** One `addMiddleware()` call: the integration that made it and the module it names. */
+export interface AddedMiddleware {
+  integration: string;
+  entrypoint: string;
+  order: "pre" | "post";
+}
+
 /** An integration whose `astro:config:setup` threw, with its latest error. */
 export interface SetupFailure {
   name: string;
@@ -84,6 +91,8 @@ export interface AstroHost {
   injectedRoutes: InjectedRoute[];
   /** Renderers registered via `addRenderer()`, in registration order. */
   renderers: AstroRendererEntry[];
+  /** Middleware registered via `addMiddleware()`, in registration order. Pletivo does not run it. */
+  addedMiddleware: AddedMiddleware[];
   /** Ran once on startup (setup + server:setup in dev; setup + config:done in build) */
   ready: Promise<void>;
   /**
@@ -155,6 +164,7 @@ export async function initAstroHost(
   const injectedPageSsrScripts: string[] = [];
   const injectedRoutes: InjectedRoute[] = [];
   const renderers: AstroRendererEntry[] = [];
+  const addedMiddleware: AddedMiddleware[] = [];
   const setupLog: string[] = [];
   const setupErrors: SetupFailure[] = [];
   /** Integrations to re-run, in setup order. Keyed so a repeat failure updates in place. */
@@ -170,6 +180,7 @@ export async function initAstroHost(
     injectedPageSsrScripts,
     injectedRoutes,
     renderers,
+    addedMiddleware,
     ready: Promise.resolve(),
     setupErrors,
     retryFailedSetup: async () => [],
@@ -225,7 +236,16 @@ export async function initAstroHost(
       },
       addWatchFile() {},
       addClientDirective() {},
-      addMiddleware() {},
+      addMiddleware(entry) {
+        const entrypoint = entry.entrypoint instanceof URL
+          ? (entry.entrypoint.protocol === "file:" ? fileURLToPath(entry.entrypoint) : entry.entrypoint.href)
+          : entry.entrypoint;
+        // A retried hook registers again: keep the first registration.
+        if (dedupe && addedMiddleware.some((added) => added.integration === integration.name && added.entrypoint === entrypoint)) {
+          return;
+        }
+        addedMiddleware.push({ integration: integration.name, entrypoint, order: entry.order ?? "post" });
+      },
       addDevToolbarApp() {},
       addPageExtension() {},
       addContentEntryType() {},

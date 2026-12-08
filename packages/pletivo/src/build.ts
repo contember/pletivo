@@ -29,7 +29,7 @@ import { configureMarkdown, resolveMarkdownOptions } from "@pletivo/core/content
 import { assertPageLayoutSupported } from "./markdown-page";
 import { registerMdxPlugin, configureMdx, resolveMdxOptions } from "./mdx-plugin";
 import { configureMdModules, registerMdPlugin } from "./md-plugin";
-import { initAstroHost, buildAstroRoutes, type PletivoRouteWithPaths } from "./astro-host";
+import { initAstroHost, buildAstroRoutes, projectMiddleware, warnUnrunMiddleware, type PletivoRouteWithPaths } from "./astro-host";
 import { ProjectConfigError, srcDirMismatch } from "./astro-host/config-loader";
 import { bundlePageScripts } from "./astro-host/page-scripts";
 import { resolveI18nConfig } from "@pletivo/core/i18n/config";
@@ -195,6 +195,7 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
   if (astroHost) await registerHtmlPlugin();
   const srcDirError = srcDirMismatch(projectRoot, config.srcDir, astroHost?.configuredSrcDir);
   if (srcDirError) throw new ProjectConfigError(srcDirError);
+  warnUnrunMiddleware(projectRoot, projectMiddleware(projectRoot, config.srcDir, astroHost?.addedMiddleware ?? null));
   configureScopedStyleStrategy(resolveScopedStyleStrategy(astroHost?.config));
   configureMdModules(projectRoot, config.base, astroHost?.config.trailingSlash, astroHost !== null);
   // Before initCollections: content.config.ts is the first project module imported.
