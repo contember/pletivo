@@ -14,7 +14,10 @@ import {
   extractImportMetaGlobs,
   IMPORT_META_GLOB_PATTERN,
   importMetaGlobBases,
+  importMetaGlobMatches,
+  importMetaGlobNamesDotEntry,
   rewriteAstroGlobs,
+  type ImportMetaGlob,
 } from "@pletivo/core/import-meta-glob";
 import { normalizeProjectPath } from "@pletivo/core/project-path";
 import { codeOccurrences, type SourceLoader } from "./code-occurrences";
@@ -27,6 +30,8 @@ export interface GlobbedSource {
   files: string[];
   /** The directories the globs list, absolute: a file added there may join a glob. */
   bases: string[];
+  /** Each glob's patterns as written, which `globMatches` lists the matches of again. */
+  patterns: string[][];
 }
 
 const MENTION = /\bimport\s*\.\s*meta\s*\.\s*glob\b|\bAstro2?\s*\.\s*glob\b/;
@@ -67,22 +72,43 @@ export function expandGlobs(
   const calls = codeOccurrences(source, IMPORT_META_GLOB_PATTERN, loader);
   if (calls === null) return null;
   const extracted = extractImportMetaGlobs(source, label, calls.map((match) => match.index));
-  if (extracted.globs.length === 0) return source === code ? null : { code: source, specifiers: [], files: [], bases: [] };
+  if (extracted.globs.length === 0) {
+    return source === code ? null : { code: source, specifiers: [], files: [], bases: [], patterns: [] };
+  }
 
   if (!isInside(projectRoot, file)) {
     throw new Error(`${file}: import.meta.glob is only supported in files inside the project root ${projectRoot}`);
   }
   const importer = label;
-  const bases = [...new Set(extracted.globs.flatMap((glob) => importMetaGlobBases(glob, importer)))];
-  const candidates = bases.flatMap((base) => filesUnder(projectRoot, base));
+  const candidates = extracted.globs.flatMap((glob) => globCandidates(projectRoot, glob, importer));
   const expanded = expandImportMetaGlobs(extracted.code, extracted.globs, importer, candidates);
   const dir = path.dirname(file);
+  const bases = new Set(extracted.globs.flatMap((glob) => importMetaGlobBases(glob, importer)));
   return {
     code: expanded.code,
     specifiers: expanded.specifiers,
     files: [...new Set(expanded.specifiers.map((specifier) => path.resolve(dir, stripQuery(specifier))))],
-    bases: bases.map((base) => path.join(projectRoot, base)),
+    bases: [...bases].map((base) => path.join(projectRoot, base)),
+    patterns: extracted.globs.map((glob) => [...glob.patterns]),
   };
+}
+
+/**
+ * The files on disk a glob of `file` written as `patterns` matches, absolute and in path order,
+ * the importer among them when it matches. Throws as the expansion does for a pattern it refuses.
+ */
+export function globMatches(projectRoot: string, file: string, patterns: readonly string[]): string[] {
+  const importer = projectPath(projectRoot, file);
+  const glob = { patterns };
+  return importMetaGlobMatches(glob, importer, globCandidates(projectRoot, glob, importer)).map((match) =>
+    path.join(projectRoot, match),
+  );
+}
+
+/** Project paths of the files a glob may match: everything under its bases that Vite lists. */
+function globCandidates(projectRoot: string, glob: Pick<ImportMetaGlob, "patterns">, importer: string): string[] {
+  const namesDotEntry = importMetaGlobNamesDotEntry(glob, importer);
+  return importMetaGlobBases(glob, importer).flatMap((base) => filesUnder(projectRoot, base, namesDotEntry));
 }
 
 function isInside(projectRoot: string, file: string): boolean {
@@ -96,10 +122,10 @@ function projectPath(projectRoot: string, file: string): string {
 }
 
 /**
- * Project paths of the files under `base`, as Vite lists them by default: dot entries and
- * `node_modules` below the base are not entered. A missing base lists nothing.
+ * Project paths of the files under `base`, as Vite lists them by default: `node_modules` below
+ * the base is not entered, nor a dot entry no pattern names. A missing base lists nothing.
  */
-function filesUnder(projectRoot: string, base: string): string[] {
+function filesUnder(projectRoot: string, base: string, namesDotEntry: (name: string) => boolean): string[] {
   const files: string[] = [];
   const walk = (dir: string): void => {
     let entries: fs.Dirent[];
@@ -109,7 +135,7 @@ function filesUnder(projectRoot: string, base: string): string[] {
       return;
     }
     for (const entry of entries) {
-      if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+      if ((entry.name.startsWith(".") && !namesDotEntry(entry.name)) || entry.name === "node_modules") continue;
       const child = dir === "" ? entry.name : `${dir}/${entry.name}`;
       if (entry.isDirectory()) walk(child);
       else if (entry.isFile()) files.push(child);

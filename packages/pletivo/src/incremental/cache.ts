@@ -2,6 +2,7 @@ import path from "node:path";
 import fs from "node:fs/promises";
 import { createRequire } from "node:module";
 import type { GraphNodeItem } from "../js-imported-css";
+import { globDepListing, parseGlobDepKey } from "./glob-dep";
 
 const require_ = createRequire(import.meta.url);
 const { version: PLETIVO_VERSION } = require_("../../package.json") as { version: string };
@@ -493,6 +494,9 @@ export function fingerprintFile(filePath: string): Promise<DepFingerprint> {
 }
 
 async function fingerprintFileImpl(filePath: string): Promise<DepFingerprint> {
+  const glob = parseGlobDepKey(filePath);
+  if (glob === "damaged") return { mtimeMs: 0, size: -1, hash: "__damaged__" };
+  if (glob !== null) return { mtimeMs: 0, size: 0, hash: Bun.hash(globDepListing(glob)).toString(16) };
   try {
     const stat = await fs.stat(filePath);
     if (stat.isDirectory()) {
@@ -527,6 +531,9 @@ async function fingerprintFileImpl(filePath: string): Promise<DepFingerprint> {
  * scan is cheap relative to a full render.
  */
 export async function canReuseFingerprint(filePath: string, prev: DepFingerprint): Promise<boolean> {
+  const glob = parseGlobDepKey(filePath);
+  if (glob === "damaged") return false;
+  if (glob !== null) return Bun.hash(globDepListing(glob)).toString(16) === prev.hash;
   let stat: { mtimeMs: number; size: number; isDirectory: boolean };
   try {
     const s = await fs.stat(filePath);
