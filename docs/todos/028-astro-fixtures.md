@@ -1,7 +1,7 @@
 # 028 — Astro's own test fixtures, built by pletivo
 
 **Priority:** S-tier
-**Status:** open; 113 of 202 pass (41 at baseline); what is left is ranked below
+**Status:** open; 117 of 202 pass (41 at baseline; 113 in the last full run, plus the four of gaps 42–43); what is left is ranked below
 **Area:** Astro compatibility, measured
 
 `tests/astro-fixtures/run.ts` copies a fixed subset of the fixtures in
@@ -103,10 +103,12 @@ first showed it passing; it may also have needed earlier gaps.
 | 37–38 | In an Astro project an unknown collection warns and reads as empty, as Astro's does; under `legacy.collections` a config-less folder of JSON/YAML is a data collection with Astro's ids | content-collections-empty-dir | legacy-data-collections error → fail (ids and data equal; the entry shape and the `[id].json` routes differ) |
 | 39–40 | `import.meta.glob` on both hosts, in `.astro`, TypeScript/JavaScript, `.mdx` and framework-compiled modules, from one core transform; `Astro.glob` rewritten as Astro does and loaded by the runtime shim | 2: css-dangling-references, glob-pages-css | 4 error → fail: astro-global, astro-markdown-frontmatter-injection, astro-scripts, debug-component; alias-tsconfig now names its alias pattern |
 | 41 | `src/middleware` and `addMiddleware()` run on the Bun host, in build and dev, with Astro's `sequence`, rewrites and response handling | 5: custom-404-loop-case-4, middleware-sequence-rewrite, middleware-ssg, redirects, rewrite-custom-404 | 3 more pages equal in i18n-routing-manual-with-default-middleware and reroute; i18n-routing-manual fail → error: its middleware now runs and imports `requestHasLocale` from `astro:i18n`, which pletivo lacks |
+| 42–43 | `astro:i18n`'s manual-routing helpers; the middleware runs for endpoints, config redirects, i18n fallback routes and dev's 404 page; `Astro.originPathname`; a rewrite to an unmatched path renders the 404 page; an empty page is an empty file | 4: debug-component, i18n-routing-manual, i18n-routing-manual-with-default-middleware, middleware-no-user-middleware | 6 more pages equal in reroute |
 
 Gaps 35–40 were measured with `--only`: 35–36 on the three `core-image-svg*` fixtures,
 37–38 on the seven `legacy.collections` fixtures, 39–40 on the eight fixtures of the
-former `import.meta.glob` area. Gap 41 was measured with a full run.
+former `import.meta.glob` area. Gap 41 was measured with a full run, 42–43 with `--only`
+on the six fixtures of the middleware area and debug-component.
 
 ## What is left
 
@@ -118,9 +120,9 @@ have more than one gap, so closing one does not always make it pass.
 | Framework renderers and island ids | 16: 0-css, alias, astro-slot-with-client, core-image-svg-in-island, entry-file-names, postcss, preact-component, slots-preact, slots-react, slots-solid, slots-svelte, slots-vue, special-chars-in-component-imports, svelte-component, vue-component, vue-jsx | feature, partly out of scope | Renderers pletivo does not target (Vue, Svelte, Solid, Preact through Astro's renderer), and island `uid`/`prefix` numbering, which depends on render order |
 | The image pipeline | 13: astro-assets, astro-assets-dir, core-image-base, core-image-data-url, core-image-fs-config, core-image-infersize, core-image-layout, core-image-remark-imgattr, core-image-svg, core-image-svg-optimized, core-image-unconventional-settings, markdown, passthrough-image-service | feature, [002](002-image-optimization.md) | Astro's file names and hashes, `srcset`, `layout`, SVGO for SVG components (`experimental.svgo`), AVIF input, `inferRemoteSize`, images in Markdown |
 | Which CSS a page gets | 12: alias-tsconfig-baseurl-only, astro-client-only, astro-css-bundling, astro-partial-html, content, content-collections-base, css-double-bundle, css-import-as-inline, css-order-dynamic-import, css-order-import, hoisted-imports, page-level-styles | decision, [014](014-astro-css-cascade-order.md), [019](019-css-chunking.md) | pletivo ships every `src/**/*.css` to every page, unimported files too, and always inlines a page's `.astro` CSS. An `@import` in a `<style>` is inlined and scoped as Astro does it; astro-css-bundling now differs only by the unimported `src/css` files every page gets |
-| After `import.meta.glob` | 6: alias-tsconfig, astro-global, astro-markdown-frontmatter-injection, astro-scripts, debug-component, static-build | mixed | Both hosts expand `import.meta.glob` and `Astro.glob` now (gaps 39–40); these fixtures differ further on. alias-tsconfig: a glob pattern through a tsconfig alias, which neither host resolves. astro-global: `.markdown`/`.mdown`/`.mkdn` pages are not routes. astro-markdown-frontmatter-injection: frontmatter a remark plugin injects. astro-scripts: script hoisting. debug-component: an empty page. static-build: a `.module.scss` default export |
+| After `import.meta.glob` | 5: alias-tsconfig, astro-global, astro-markdown-frontmatter-injection, astro-scripts, static-build | mixed | Both hosts expand `import.meta.glob` and `Astro.glob` now (gaps 39–40); these fixtures differ further on. alias-tsconfig: a glob pattern through a tsconfig alias, which neither host resolves. astro-global: `.markdown`/`.mdown`/`.mkdn` pages are not routes. astro-markdown-frontmatter-injection: frontmatter a remark plugin injects. astro-scripts: script hoisting. static-build: a `.module.scss` default export |
 | Endpoints and mixed params | 6: api-routes, data-collections, data-collections-schema, legacy-data-collections, reuse-injected-entrypoint, routing-priority | feature, [012](012-endpoint-routes.md) | A route segment that mixes a param with text (`[id].json`, `[lang]-[v]`): the router's segment model has one kind per segment, and about 30 places read it, the Workers host's included. Also endpoint routes with `getStaticPaths`, injected routes reused with different params |
-| Middleware and rewrites | 5: i18n-routing-manual, i18n-routing-manual-with-default-middleware, middleware-no-user-middleware, reroute, rewrite-dynamic-routing | mixed | The Bun host runs middleware (gap 41); the Workers host refuses it by name. Both i18n-routing-manual fixtures: `astro:i18n`'s manual-routing helpers (`requestHasLocale`, `redirectToDefaultLocale`, `middleware()`) are missing or stubs. middleware-no-user-middleware: an empty page, which Astro writes as an empty file and pletivo skips (debug-component too). reroute: `Astro.originPathname`. rewrite-dynamic-routing: Astro does not match a rewrite to a path with a space and renders its 404 page; pletivo renders the page |
+| Middleware and rewrites | 2: reroute, rewrite-dynamic-routing | mixed | The Bun host runs middleware (gaps 41–43); the Workers host refuses it by name. reroute: its middleware flips a module-level flag once `/auth/dashboard` renders, so which pages see `locals.auth` follows the build's page order, which differs from Astro's. rewrite-dynamic-routing: Astro does not match a rewrite to a path with a space and renders its 404 page; pletivo renders the page |
 | `legacy.collections` | 5: content-collections, css-inline-stylesheets, css-inline-stylesheets-2, css-inline-stylesheets-3, legacy-content-collections | decision, [006](006-content-layer-custom-loaders.md) | A legacy `.md` entry's `layout:` (needs a host seam: core cannot import the layout), Astro's slugged ids, and a legacy entry's shape (Astro's carries `collection`, pletivo's `body` and `_filePath`). Unknown collections and config-less data folders now behave as Astro's (gaps 37–38) |
 | Fonts and CSP | 5: css-assets, csp, csp-fonts, fonts, fontsource-package | feature | `astro:assets` `Font`, `Astro.csp`, font files from packages |
 | Equivalent output | 5: astro-component-bundling, astro-env, middleware-tailwind, tailwindcss, view-transitions | not a gap | Minifier and Tailwind version differences in text that means the same |
@@ -230,7 +232,7 @@ table is in this file's history.
 | custom-404-md | **pass** | 2/2 | 2/2 |  |
 | data-collections | fail | 3/9 +2 | 0/0 | missing authors/Ben Holmes.json, authors/Fred K Schott.json, authors/Nate Moore.json (+3); extra authors/[id].json, translations/[lang].json; authors/all.json: … |
 | data-collections-schema | fail | 3/9 +2 | 0/0 | missing authors/Ben Holmes.json, authors/Fred K Schott.json, authors/Nate Moore.json (+3); extra authors/[id].json, translations/[lang].json; authors/all.json: … |
-| debug-component | fail | 1/2 | 1/2 | missing index.html |
+| debug-component | **pass** | 2/2 | 2/2 |  |
 | dynamic-route-build-file | **pass** | 3/3 | 3/3 |  |
 | dynamic-route-collision | fail | 9/9 | 7/9 | blog/index.html: `<title>Rest Blog</title>` vs `<title>Dynamic Blog</title>` |
 | entry-file-names | fail | 1/3 | 0/1 | missing assets/js/Hello.js, assets/js/client.js; index.html: `…d uid="7Hdzi" component-url="/assets/js/Hello.js" component-export="default" re` vs `…d uid="7Hdz… |
@@ -256,8 +258,8 @@ table is in this file's history.
 | i18n-routing-fallback | **pass** | 18/18 | 18/18 |  |
 | i18n-routing-fallback-index | **pass** | 3/3 | 3/3 |  |
 | i18n-routing-fallback-rewrite-filename | **pass** | 18/18 | 18/18 |  |
-| i18n-routing-manual | error |  |  | SyntaxError: Export named 'requestHasLocale' not found in module 'astro:i18n'. |
-| i18n-routing-manual-with-default-middleware | fail | 16/16 +3 | 14/16 | extra it/about/index.html, it/blog/index.html, it/index.html; en/start/index.html: `<body>Hello<p>/en/blog/title/</p>` vs `<body>Hello<p>/blog/title/</p>` |
+| i18n-routing-manual | **pass** | 13/13 | 13/13 |  |
+| i18n-routing-manual-with-default-middleware | **pass** | 16/16 | 16/16 |  |
 | i18n-routing-prefix-always | **pass** | 17/17 | 16/16 |  |
 | i18n-routing-prefix-other-locales | **pass** | 13/13 | 13/13 |  |
 | i18n-routing-redirect-preferred-language | **pass** | 11/11 | 11/11 |  |
@@ -271,7 +273,7 @@ table is in this file's history.
 | legacy-content-collections | fail | 5/5 | 1/3 | collections.json: `…Config":1,"withSchemaConfig":42,"withSlugConfig":75,"withUnionSchema":86,"withS` vs `…Config":1,"withSchemaConfig":45,"withSlugConfig":81,"w… |
 | legacy-data-collections | fail | 3/9 +2 | 0/0 | missing authors/Ben Holmes.json, authors/Fred K Schott.json, authors/Nate Moore.json (+3); extra authors/[id].json, translations/[lang].json; authors/all.json: … |
 | markdown | fail | 4/9 | 3/9 | missing dot-markdown-page/index.html, dot-mdown-page/index.html, dot-mdwn-page/index.html (+2); images/index.html: `<img src="/[asset]/houston~1.webp" alt="hous… |
-| middleware-no-user-middleware | fail | 1/4 | 1/4 | missing post/index.html, pre/index.html, url/index.html |
+| middleware-no-user-middleware | **pass** | 4/4 | 4/4 |  |
 | middleware-sequence-request-clone | **pass** | 1/1 | 1/1 |  |
 | middleware-sequence-rewrite | **pass** | 2/2 | 2/2 |  |
 | middleware-ssg | **pass** | 2/2 | 2/2 |  |
@@ -293,7 +295,7 @@ table is in this file's history.
 | redirects-i18n | **pass** | 2/2 | 2/2 |  |
 | reexport-astro-containing-client-component | **pass** | 1/1 | 1/1 |  |
 | remote-css | **pass** | 1/1 | 1/1 |  |
-| reroute | fail | 14/14 | 5/14 | auth/base/index.html: `<h2>Origin: /auth/base/</h2>` vs `<h2>Origin:</h2>` |
+| reroute | fail | 14/14 | 11/14 | auth/base/index.html: `<p>Called auth</p>` vs `<h2>Origin: /auth/base/</h2>` |
 | reuse-injected-entrypoint | fail | 1/9 +4 | 1/9 | missing dynamic-a/id-1/index.html, dynamic-a/id-2/index.html, dynamic-b/id-1/index.html (+5); extra dynamic-a/[id], dynamic-b/[id], injected-a (+1) |
 | rewrite-custom-404 | **pass** | 4/4 | 4/4 |  |
 | rewrite-dynamic-routing | fail | 6/6 | 5/6 | bar/index.html: `<!doctype html>` vs `<!DOCTYPE html>` |
