@@ -1,7 +1,8 @@
 ---
 import { getCollection, getEntry } from "astro:content";
 
-// No content config: under legacy.collections every folder of src/content/ is a collection.
+// No content config Astro reads (it ignores src/content.config.mjs under the flag): every folder
+// of src/content/ is a collection.
 const people = await getCollection("people");
 const notes = await getCollection("notes");
 const ada = await getEntry("people", "Ada Lovelace");
@@ -9,8 +10,11 @@ const ada = await getEntry("people", "Ada Lovelace");
 const missing = await getCollection("missing");
 const missingEntry = await getEntry("missing", "x");
 const drafts = await getCollection("_drafts");
+// Defined only in src/content.config.mjs.
+const posts = await getCollection("posts");
 ---
 <ul>{people.map((person) => <li>{person.id}: {person.data.name}</li>)}</ul>
 <p>notes: {notes.map((note) => `${note.id} → ${note.slug}`).join(", ")}</p>
 <p>ada: {ada?.data.name}</p>
 <p>missing: {missing.length}, {String(missingEntry)}, {drafts.length}</p>
+<p>posts: {posts.length}</p>

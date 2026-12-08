@@ -1,4 +1,5 @@
 import type { ModuleId } from "@pletivo/core/artifact";
+import { contentConfigCandidates } from "@pletivo/core/content/config-files";
 import { executionNameForModuleId, projectModuleId, type ArtifactResolver, type ProjectIslands } from "../artifact.ts";
 import { ASSETS_SOURCES } from "../astro-assets.ts";
 import type {
@@ -17,17 +18,6 @@ import { resolveInFiles } from "./resolve-in-files.ts";
 import { UnsupportedFileError, type SourceModule } from "./source-module.ts";
 import type { AstroStyles } from "./types.ts";
 
-/** Content config paths relative to `srcDir`, in the Bun host's `initCollections` order. */
-const CONTENT_CONFIG_CANDIDATES = [
-  "content.config.ts",
-  "content.config.mts",
-  "content.config.mjs",
-  "content.config.js",
-  "content/config.ts",
-  "content/config.mts",
-  "content/config.mjs",
-  "content/config.js",
-];
 
 /** Where the source tree sits in a project that did not say. */
 const DEFAULT_SRC_DIR = "src";
@@ -70,6 +60,8 @@ export class CompileWalk {
   readonly #islands: ProjectIslands | null;
   /** Where the project root sits among the file keys: what artifact paths are relative to. */
   readonly #rootDir: string;
+  /** Astro's `legacy.collections`: only `content/config.*` is the content config then. */
+  readonly #legacyCollections: boolean;
   readonly #takenNames = new Map<string, ModuleId>();
   readonly #claimed = new Map<ModuleId, SourceModule>();
   /** Named and not yet compiled. Appended to *while* it is walked; see `pending`. */
@@ -84,12 +76,14 @@ export class CompileWalk {
     srcDir: string | undefined,
     islands: ProjectIslands | null = null,
     rootDir = "",
+    legacyCollections = false,
   ) {
     this.#projectFiles = new NormalizedProjectFiles(files);
     this.#artifact = artifact;
     this.#srcDir = srcDir;
     this.#islands = islands;
     this.#rootDir = rootDir;
+    this.#legacyCollections = legacyCollections;
     this.sources = new CompileSources(this.#projectFiles, artifact);
   }
 
@@ -294,14 +288,15 @@ export class CompileWalk {
   /** The project's content config, or `null`. Without `srcDir`, candidates match as key suffixes. */
   #findContentConfig(): string | null {
     const srcDir = this.#srcDir;
+    const candidates = contentConfigCandidates(this.#legacyCollections);
     if (srcDir !== undefined) {
       const prefix = srcDir === "" ? "" : `${srcDir}/`;
-      for (const candidate of CONTENT_CONFIG_CANDIDATES) {
+      for (const candidate of candidates) {
         if (this.#projectFiles.has(prefix + candidate)) return prefix + candidate;
       }
       return null;
     }
-    for (const candidate of CONTENT_CONFIG_CANDIDATES) {
+    for (const candidate of candidates) {
       const suffix = `${DEFAULT_SRC_DIR}/${candidate}`;
       for (const file of this.#projectFiles.keys()) {
         if (file === suffix || file.endsWith(`/${suffix}`)) return file;

@@ -393,11 +393,16 @@ export interface ContentHost {
   /** Absolute (host-shaped) form of a project-root-relative directory, for `getContentBaseDirs`. */
   resolveDir(projectRoot: string, base: string): string;
   /**
-   * The project's collection definitions, by executing its `content.config.*` under
-   * `srcDir` (project-root-relative). `version` increments on every `initCollections()`
-   * so a host that caches modules can bust its cache.
+   * The project's collection definitions, by executing its content config under `srcDir`
+   * (project-root-relative), the first of `contentConfigCandidates(legacyCollections)`.
+   * `version` increments on every `initCollections()` so a host that caches modules can bust its cache.
    */
-  loadConfig(projectRoot: string, version: number, srcDir: string): Promise<Record<string, CollectionConfig>>;
+  loadConfig(
+    projectRoot: string,
+    version: number,
+    srcDir: string,
+    legacyCollections: boolean,
+  ): Promise<Record<string, CollectionConfig>>;
   /** Record a file the current render depends on. Bun host: the incremental cache. */
   recordDep?(path: string): void;
   /** `image()` bound to an entry's directory. Absent: image() schemas fail with a clear message. */
@@ -833,7 +838,7 @@ export async function initCollections(
   const legacy = options.astro?.legacyCollections === true;
 
   generation.configLoad = runtime.host
-    .loadConfig(projectRoot, generation.configVersion, srcDir)
+    .loadConfig(projectRoot, generation.configVersion, srcDir, legacy)
     .then((config) => withOrphanCollections(runtime.host, projectRoot, srcDir, config, legacy))
     .then((config) => {
       if (state.current === generation) generation.collectionsConfig = config;
