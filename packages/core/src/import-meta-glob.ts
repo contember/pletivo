@@ -9,10 +9,13 @@
  * Compiled JavaScript is parsed whole. A host that only has the source as written (TypeScript,
  * JSX) passes the offsets where a call starts instead: only the call's own arguments are parsed,
  * and they must be literals either way.
+ *
+ * Patterns match as Vite's tinyglobby matches them, with picomatch and `dot: false`: `*` and `**`
+ * skip dot entries, a pattern segment that names one (`./.hidden.ts`) matches it.
  */
 
 import { parse, parseExpressionAt, type Options } from "acorn";
-import { globMatcher } from "./glob-matcher";
+import picomatch from "picomatch/posix";
 import { normalizeProjectPath } from "./project-path";
 
 export interface ImportMetaGlob {
@@ -154,12 +157,56 @@ export function expandImportMetaGlobs(
  * The project directories a glob's matches lie under: the static part of each pattern it
  * includes. A host lists candidates there, and a file added there may change the expansion.
  */
-export function importMetaGlobBases(glob: ImportMetaGlob, importer: string): string[] {
+export function importMetaGlobBases(glob: Pick<ImportMetaGlob, "patterns">, importer: string): string[] {
   const bases = new Set<string>();
   for (const { pattern, negated } of projectPatterns(glob, importer)) {
     if (!negated) bases.add(patternBase(pattern));
   }
   return [...bases];
+}
+
+/**
+ * The bases of the included patterns that can match below their base directory (`**`, or a
+ * `/` after the first glob segment). A host watching for added files watches these recursively.
+ */
+export function importMetaGlobDeepBases(glob: Pick<ImportMetaGlob, "patterns">, importer: string): string[] {
+  const bases = new Set<string>();
+  for (const { pattern, negated } of projectPatterns(glob, importer)) {
+    if (negated) continue;
+    const base = patternBase(pattern);
+    const rest = base === "" ? pattern : pattern.slice(base.length + 1);
+    if (rest.includes("/") || rest.includes("**")) bases.add(base);
+  }
+  return [...bases];
+}
+
+/**
+ * Whether a dot entry named `name` can lie on a match's path. Vite enters no other: `*` and `**`
+ * skip them, so only a pattern segment that names one (`.hidden.ts`, `.*`) reaches it.
+ */
+export function importMetaGlobNamesDotEntry(glob: Pick<ImportMetaGlob, "patterns">, importer: string): (name: string) => boolean {
+  const included = projectPatterns(glob, importer).filter(({ negated }) => !negated);
+  // A brace holding a `/` (`{.cfg/a,b}`) has no segments to split; listing every dot entry is
+  // a superset, which the match itself narrows down.
+  if (included.some(({ pattern }) => /\{[^}]*\/[^}]*\}/.test(pattern))) return () => true;
+  const segments = included
+    .flatMap(({ pattern }) => pattern.split("/"))
+    .filter((segment) => segment !== "**")
+    .map((segment) => picomatch(segment, MATCH_OPTIONS));
+  return (name) => segments.some((match) => match(name));
+}
+
+/**
+ * The project files among `candidates` that a glob matches, in path order as Vite lists them.
+ * The importer is a candidate too here; the expansion leaves it out.
+ */
+export function importMetaGlobMatches(
+  glob: Pick<ImportMetaGlob, "patterns">,
+  importer: string,
+  candidates: Iterable<string>,
+): string[] {
+  const files = [...new Set(candidates)].map(normalizeProjectPath);
+  return matchGlob(glob, files, importer).map(({ file }) => file);
 }
 
 function commonBase(bases: readonly string[]): string {
@@ -174,21 +221,24 @@ function commonBase(bases: readonly string[]): string {
   return first.slice(0, length).join("/");
 }
 
+/** picomatch's base, as Vite takes it; a pattern without a glob names a file, so its directory. */
 function patternBase(pattern: string): string {
-  const literal: string[] = [];
-  // The last segment names files; a literal one is a file, so its directory is the base.
-  for (const segment of pattern.split("/").slice(0, -1)) {
-    if (/[*?{[]/.test(segment)) break;
-    literal.push(segment);
-  }
-  return literal.join("/");
+  const scan = picomatch.scan(pattern);
+  return scan.isGlob ? scan.base : directoryOf(pattern);
 }
 
+/** tinyglobby's options as Vite's `import.meta.glob` sets them, without `exhaustive`. */
+const MATCH_OPTIONS: picomatch.PicomatchOptions = { dot: false };
+
 /** The files a glob matches, in path order as Vite lists them, each with its key. */
-function matchGlob(glob: ImportMetaGlob, files: readonly string[], importer: string): { key: string; file: string }[] {
+function matchGlob(
+  glob: Pick<ImportMetaGlob, "patterns">,
+  files: readonly string[],
+  importer: string,
+): { key: string; file: string }[] {
   const patterns = projectPatterns(glob, importer);
-  const include = patterns.filter(({ negated }) => !negated).map(({ pattern }) => globMatcher(pattern));
-  const exclude = patterns.filter(({ negated }) => negated).map(({ pattern }) => globMatcher(pattern));
+  const include = patterns.filter(({ negated }) => !negated).map(({ pattern }) => picomatch(pattern, MATCH_OPTIONS));
+  const exclude = patterns.filter(({ negated }) => negated).map(({ pattern }) => picomatch(pattern, MATCH_OPTIONS));
   // Vite ignores `node_modules` below the common base of the included patterns; they may start inside one.
   const base = commonBase(patterns.filter(({ negated }) => !negated).map(({ pattern }) => patternBase(pattern)));
   const below = base === "" ? 0 : base.length + 1;
@@ -204,7 +254,7 @@ function matchGlob(glob: ImportMetaGlob, files: readonly string[], importer: str
 
 /** Each pattern as a project path, refusing one without a root or relative prefix. */
 function projectPatterns(
-  glob: ImportMetaGlob,
+  glob: Pick<ImportMetaGlob, "patterns">,
   importer: string,
 ): { pattern: string; negated: boolean }[] {
   const importerDir = directoryOf(importer);
@@ -313,7 +363,7 @@ function callAt(code: string, start: number, pattern: RegExp, file: string): Cal
   // `f` stands in for the callee, so the argument list parses as a call on its own.
   let call: unknown;
   try {
-    call = parseExpressionAt(`f${code.slice(at, close + 1)}`, 0, PARSE_OPTIONS);
+    call = parseExpressionAt(`f${withoutConstAssertions(code.slice(at, close + 1))}`, 0, PARSE_OPTIONS);
   } catch {
     throw new ImportMetaGlobError(file, `${match[0]}: the arguments must be literals`);
   }
@@ -328,6 +378,30 @@ function callAt(code: string, start: number, pattern: RegExp, file: string): Cal
     args,
     argSpans: args.map((arg): [number, number] => [numberProperty(arg, "start") + offset, numberProperty(arg, "end") + offset]),
   };
+}
+
+/**
+ * `text` with each TypeScript `as const` blanked out, so a literal written with one parses as
+ * JavaScript. Blanked to spaces, so every offset into `text` still holds.
+ */
+function withoutConstAssertions(text: string): string {
+  let out = "";
+  let from = 0;
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (char === "'" || char === '"' || char === "`") {
+      i = endOfQuoted(text, i, char);
+    } else if (char === "/" && (text[i + 1] === "/" || text[i + 1] === "*")) {
+      i = skipTrivia(text, i) - 1;
+    } else if (char === "a" && !/[\w$]/.test(text[i - 1] ?? "")) {
+      const assertion = /^as(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n\r\u2028\u2029]*)+const(?![\w$])/.exec(text.slice(i));
+      if (assertion === null) continue;
+      out += text.slice(from, i) + " ".repeat(assertion[0].length);
+      i += assertion[0].length - 1;
+      from = i + 1;
+    }
+  }
+  return out + text.slice(from);
 }
 
 function skipTrivia(code: string, at: number): number {
@@ -459,7 +533,7 @@ function globArguments(args: unknown[], file: string): Omit<ImportMetaGlob, "pla
       } else if (key === "as" && stringLiteral(value) !== null) {
         as = stringLiteral(value);
       } else if (key === "exhaustive" && literalValue(value) === false) {
-        // The default; node_modules and dotfiles are never listed here anyway.
+        // The default: dot entries only where a pattern names them, no node_modules below the base.
       } else {
         throw unsupported(`option ${key === null ? "(computed)" : JSON.stringify(key)} must be a supported literal (eager, import, query, as)`);
       }

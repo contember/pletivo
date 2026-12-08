@@ -87,8 +87,9 @@ These contracts landed after the measurements below. They are the current baseli
   `eager`, `import`, `query` and legacy `as` options. Compiling replaces each call with a
   placeholder; linking expands it against the render's text files and asset paths, so a
   matching file added or removed needs no recompile. Aliased patterns, a pattern that
-  leaves the project root, `base` and a `query` object are refused by name. On both hosts,
-  character classes (`[ab]`) and an explicitly named dot entry match nothing; Vite matches them. `Astro.glob(p)` in an `.astro` file is rewritten to
+  leaves the project root, `base` and a `query` object are refused by name. Patterns match
+  with picomatch, as Vite's tinyglobby does (`dot: false`): character classes and extglobs
+  work, and a dot entry matches where a pattern segment names it. `Astro.glob(p)` in an `.astro` file is rewritten to
   `Astro.glob(import.meta.glob(p), () => p)` first, as Astro does. The Bun host expands
   the same calls from the source as written, over the files on disk, and `prepare`
   follows them, so a `.md` reached only through a glob has its package layout vendored.

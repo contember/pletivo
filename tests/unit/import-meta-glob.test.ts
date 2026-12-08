@@ -5,6 +5,7 @@ import {
   extractImportMetaGlobs,
   IMPORT_META_GLOB_PATTERN,
   importMetaGlobBases,
+  importMetaGlobDeepBases,
   rewriteAstroGlobs,
 } from "@pletivo/core/import-meta-glob";
 
@@ -126,6 +127,33 @@ describe("import.meta.glob, compiled", () => {
     expect(keysOf(`import.meta.glob(["../z/*.ts", "!/src/z/none.ts"])`)).toEqual(["../z/y.ts"]);
   });
 
+  test("character classes and extglobs match as Vite's picomatch matches them", () => {
+    const { code, globs } = extractImportMetaGlobs(
+      `export const a = import.meta.glob("../data/[ab].ts");\nexport const b = import.meta.glob("../data/@(c|d).ts");\n`,
+      "src/lib/x.ts",
+    );
+    const files = ["src/data/a.ts", "src/data/b.ts", "src/data/c.ts", "src/data/d.ts", "src/data/ab.ts"];
+    expect(expandImportMetaGlobs(code, globs, "src/lib/x.ts", files).specifiers).toEqual([
+      "../data/a.ts",
+      "../data/b.ts",
+      "../data/c.ts",
+      "../data/d.ts",
+    ]);
+  });
+
+  test("a dot entry matches only where a pattern names it, as in Vite", () => {
+    const expand = (call: string) => {
+      const { code, globs } = extractImportMetaGlobs(`${call};\n`, "src/x.ts");
+      const files = ["src/.hidden.ts", "src/y.ts", "src/.cfg/a.ts", "src/sub/.b.ts", "src/sub/c.ts"];
+      return expandImportMetaGlobs(code, globs, "src/x.ts", files).specifiers;
+    };
+    expect(expand(`import.meta.glob("./.hidden.ts")`)).toEqual(["./.hidden.ts"]);
+    expect(expand(`import.meta.glob("./.*.ts")`)).toEqual(["./.hidden.ts"]);
+    expect(expand(`import.meta.glob("./.cfg/*.ts")`)).toEqual(["./.cfg/a.ts"]);
+    expect(expand(`import.meta.glob("./**/*.ts")`)).toEqual(["./sub/c.ts", "./y.ts"]);
+    expect(expand(`import.meta.glob(["./**/*.ts", "!./sub/*.ts"])`)).toEqual(["./y.ts"]);
+  });
+
   test("legacy as: raw and url give the default export, import: * the whole module", () => {
     const optionsOf = (options: string) => {
       const [glob] = extractImportMetaGlobs(`import.meta.glob("./*.txt", ${options});\n`, "src/x.ts").globs;
@@ -153,6 +181,32 @@ describe("import.meta.glob, from the source as written", () => {
     const { code, globs } = extractImportMetaGlobs(source, "src/x.ts", startsOf(source, /import\.meta\.glob/g));
     expect(code).toBe(`type Mod = { default: number };\nconst mods = __pletivo_import_meta_glob_0__ as Record<string, Mod>;\n`);
     expect(globs.map(({ patterns, eager }) => ({ patterns, eager }))).toEqual([{ patterns: ["./a/*.ts"], eager: true }]);
+  });
+
+  test("options and patterns written with as const are read, as TypeScript compiles them away", () => {
+    const source =
+      `const a = import.meta.glob("./a/*.ts", { eager: true } as const);\n` +
+      `const b = import.meta.glob(["./b/*.ts"] as const, { import: "default" as const, query: "?raw" });\n`;
+    const { code, globs } = extractImportMetaGlobs(source, "src/x.ts", startsOf(source, IMPORT_META_GLOB_PATTERN));
+    expect(code).toBe("const a = __pletivo_import_meta_glob_0__;\nconst b = __pletivo_import_meta_glob_1__;\n");
+    expect(globs.map(({ patterns, eager, importName, query }) => ({ patterns, eager, importName, query }))).toEqual([
+      { patterns: ["./a/*.ts"], eager: true, importName: null, query: null },
+      { patterns: ["./b/*.ts"], eager: false, importName: "default", query: "?raw" },
+    ]);
+  });
+
+  test("a comment between as and const is TypeScript too", () => {
+    const source = `const a = import.meta.glob("./a/*.ts", { eager: true } as /* frozen */ const);\nconst b = import.meta.glob("./b/*.ts", { eager: true } as // frozen\n  const);\n`;
+    const { code, globs } = extractImportMetaGlobs(source, "src/x.ts", startsOf(source, IMPORT_META_GLOB_PATTERN));
+    expect(code).toBe("const a = __pletivo_import_meta_glob_0__;\nconst b = __pletivo_import_meta_glob_1__;\n");
+    expect(globs.map(({ eager }) => eager)).toEqual([true, true]);
+  });
+
+  test("as const inside a string or a comment is not touched", () => {
+    const source = `const a = import.meta.glob("./as const/*.ts" /* as const */, { query: "?as const" });\n`;
+    const { globs } = extractImportMetaGlobs(source, "src/x.ts", startsOf(source, IMPORT_META_GLOB_PATTERN));
+    expect(globs[0]?.patterns).toEqual(["./as const/*.ts"]);
+    expect(globs[0]?.query).toBe("?as const");
   });
 
   test("arguments holding parentheses, commas and comments are read whole", () => {
@@ -237,5 +291,17 @@ describe("importMetaGlobBases", () => {
     const [glob] = globs;
     if (glob === undefined) throw new Error("no glob");
     expect(importMetaGlobBases(glob, "src/pages/x.ts")).toEqual(["src/posts", "src/data", "src/pages"]);
+  });
+});
+
+describe("importMetaGlobDeepBases", () => {
+  test("is the base of each pattern that can match below it", () => {
+    const { globs } = extractImportMetaGlobs(
+      `import.meta.glob(["/*.json", "/data/**/*.md", "/src/{a/b,c}.ts", "/lib/*/x.ts", "!/x/**/*.ts"]);\n`,
+      "src/pages/x.ts",
+    );
+    const [glob] = globs;
+    if (glob === undefined) throw new Error("no glob");
+    expect(importMetaGlobDeepBases(glob, "src/pages/x.ts")).toEqual(["data", "src", "lib"]);
   });
 });

@@ -50,6 +50,34 @@ const photos = import.meta.glob("/src/assets/*.png", { eager: true });
     expect(page.html).toContain(`<li data-key="/src/assets/b.png">/_astro/b.${hash}.png 4</li>`);
   });
 
+  test("character classes and an explicitly named dot entry match, as in Vite", async () => {
+    const page = await renderPage({
+      files: new Map([
+        [
+          "src/pages/index.astro",
+          `---
+const picked = import.meta.glob(["../data/[ab].ts", "../data/.hidden.ts", "../data/.cfg/*.ts"], { eager: true, import: "default" });
+const all = import.meta.glob("../data/**/*.ts", { eager: true, import: "default" });
+---
+<p>{Object.keys(picked).join(",")}</p><p>{Object.keys(all).join(",")}</p>
+`,
+        ],
+        ["src/data/a.ts", `export default "a";\n`],
+        ["src/data/b.ts", `export default "b";\n`],
+        ["src/data/c.ts", `export default "c";\n`],
+        ["src/data/.hidden.ts", `export default "hidden";\n`],
+        ["src/data/.cfg/d.ts", `export default "d";\n`],
+      ]),
+      pathname: "/",
+      loader,
+      compiler,
+      content: { binding: CONTENT_FILES, store: CONTENT_FILES },
+      executionNamespace: EXECUTION_NAMESPACE,
+    });
+    expect(page.html).toContain("<p>../data/.cfg/d.ts,../data/.hidden.ts,../data/a.ts,../data/b.ts</p>");
+    expect(page.html).toContain("<p>../data/a.ts,../data/b.ts,../data/c.ts</p>");
+  });
+
   test("a file added between renders joins the glob without a recompile", async () => {
     const cache = createCompileCache();
     const page = `---

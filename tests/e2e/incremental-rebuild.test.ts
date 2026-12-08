@@ -285,6 +285,30 @@ describe("e2e incremental rebuild", () => {
 		expect(await notes()).toContain("<p>note A2</p>");
 	});
 
+	it("a root-based import.meta.glob re-renders its page only when a match appears or goes away", async () => {
+		await write("a.json", `{"name":"A"}`);
+		await write(
+			"src/pages/data.astro",
+			`---\nconst data = Object.values(import.meta.glob("/*.json", { eager: true, import: "name" }));\n---\n<html><head><title>Data</title></head><body><p>{data.join("|")}</p></body></html>\n`,
+		);
+		expect(runBuild().status).toBe(0);
+		// The first build wrote dist/ and the cache under the root, which the glob cannot match.
+		expect(runBuild().stdout).toMatch(/0 rendered \+ 3 cached/);
+
+		await write("notes.md", "# not JSON\n");
+		await write("node_modules/pkg/b.json", `{"name":"B"}`);
+		expect(runBuild().stdout).toMatch(/0 rendered \+ 3 cached/);
+
+		await write("c.json", `{"name":"C"}`);
+		const added = runBuild();
+		expect(added.stdout).toMatch(/1 rendered \+ 2 cached/);
+		expect(await fs.readFile(path.join(projectRoot, "dist", "data", "index.html"), "utf8")).toContain("<p>A|C</p>");
+
+		await fs.rm(path.join(projectRoot, "c.json"));
+		expect(runBuild().stdout).toMatch(/1 rendered \+ 2 cached/);
+		expect(await fs.readFile(path.join(projectRoot, "dist", "data", "index.html"), "utf8")).toContain("<p>A</p>");
+	});
+
 	it("--clean wipes the cache and forces every page to re-render", async () => {
 		expect(runBuild().status).toBe(0);
 		expect(runBuild().stdout).toMatch(/2 cached/);

@@ -17,6 +17,7 @@ import { pathToFileURL } from "url";
 import { Glob } from "bun";
 import { z } from "zod";
 import type { AstroConfig } from "@pletivo/core/astro-host/types";
+import { contentConfigCandidates } from "@pletivo/core/content/config-files";
 import {
   createContentRuntime,
   imageSchemaFor,
@@ -33,20 +34,8 @@ import {
 } from "../image";
 import { recordRuntimeDep } from "../incremental/dep-tracker";
 
-/** Relative to `srcDir`, in the order Astro looks for them. */
-export const CONTENT_CONFIG_CANDIDATES = [
-  "content.config.ts",
-  "content.config.mts",
-  "content.config.mjs",
-  "content.config.js",
-  "content/config.ts",
-  "content/config.mts",
-  "content/config.mjs",
-  "content/config.js",
-];
-
-async function findContentConfigPath(projectRoot: string, srcDir: string): Promise<string | null> {
-  for (const candidate of CONTENT_CONFIG_CANDIDATES) {
+async function findContentConfigPath(projectRoot: string, srcDir: string, legacyCollections: boolean): Promise<string | null> {
+  for (const candidate of contentConfigCandidates(legacyCollections)) {
     const configPath = path.join(projectRoot, srcDir, candidate);
     if (await Bun.file(configPath).exists()) return configPath;
   }
@@ -108,8 +97,8 @@ const bunContentHost: ContentHost = {
 
   resolveDir: (projectRoot, base) => path.resolve(projectRoot, base),
 
-  async loadConfig(projectRoot, version, srcDir) {
-    const configPath = await findContentConfigPath(projectRoot, srcDir);
+  async loadConfig(projectRoot, version, srcDir, legacyCollections) {
+    const configPath = await findContentConfigPath(projectRoot, srcDir, legacyCollections);
     if (!configPath) return {};
     const mod = await import(configPath + `?v=${version}`);
     return mod.collections || {};

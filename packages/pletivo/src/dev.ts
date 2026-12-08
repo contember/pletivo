@@ -38,6 +38,7 @@ import {
   type SetupFailure,
 } from "./astro-host";
 import { resolveConfigWatchFiles, watchConfigFiles, type ConfigWatcher } from "./dev-config-watch";
+import { createProjectWatch, type ProjectWatch } from "./dev-project-watch";
 import { createSnapshotStore } from "./dev-snapshots";
 import { createIdleRecycler, isHmrTransportPath, resolveIdleRecycleMs, type IdleRecycler } from "./dev-idle-recycle";
 import { createDevFileServer, resolvePublicFile } from "./dev-file-access";
@@ -1124,6 +1125,8 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
 
   // Assigned below, once we know whether a supervisor is there to bring the server back.
   let idleRecycler: IdleRecycler | null = null;
+  // Assigned once the watchers it must not overlap are set up.
+  let projectWatch: ProjectWatch | null = null;
 
   const server = Bun.serve({
     port: config.port,
@@ -1146,6 +1149,8 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
           return response;
         } finally {
           if (countsAsActivity) idleRecycler?.requestFinished();
+          // A render may have loaded a module outside srcDir, or listed a glob base there.
+          projectWatch?.sync();
         }
       });
     },
@@ -1520,11 +1525,11 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
 
   // Watch for file changes
   const srcDir = path.join(projectRoot, config.srcDir);
-  const watcher = watch(srcDir, { recursive: true }, async (_event, filename) =>
+  /** A project source changed: under srcDir, or outside it where a loaded module reaches. */
+  const onSourceChange = (absPath: string) =>
     runWithBunContentRuntime(async () => {
-      if (!filename) return;
-      // Skip tmp files
-      if (filename.includes("_tmp_")) return;
+      // Relative to srcDir: what the srcDir-only checks below match. Outside it, none does.
+      const filename = path.relative(srcDir, absPath);
       bumpDevVersion();
       const ext = path.extname(filename).toLowerCase();
       const isCss = ext === ".css";
@@ -1538,7 +1543,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       // before the client fetches /__styles.css.
       if (isScss) clearScss();
       // An edited image keeps its URL and size from the last probe otherwise.
-      forgetImageProbe(path.join(srcDir, filename));
+      forgetImageProbe(absPath);
       // A morph applies only what the page HTML carries: new code of a client script,
       // island or framework component would not run, so those reload. So does a data file,
       // as a client module may import it; one only the server reads reloads too, still correct.
@@ -1546,10 +1551,10 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       const isData = /\.(json|jsonc|json5|yaml|yml|toml)$/i.test(filename);
       // A sheet a component's `<style>` inlined is in the page HTML, which a CSS update leaves as it
       // was; an HTML morph would keep the shared sheet's stale copy of it, so the page reloads.
-      const inlinedInPage = isCss && isAstroStyleImport(path.join(srcDir, filename));
+      const inlinedInPage = isCss && isAstroStyleImport(absPath);
       const hmrType = isCss && !inlinedInPage ? "css" : isScss || isClientCode || isData || inlinedInPage ? "reload" : "html";
       const clients = sockets.size + sseClients.size + pollWaiters.size;
-      console.log(`  ${config.srcDir}/${filename} changed → ${hmrType} update (${clients} clients)`);
+      console.log(`  ${path.relative(projectRoot, absPath)} changed → ${hmrType} update (${clients} clients)`);
 
       if (filename.startsWith("content/") || /^content\.config\.(ts|mts|mjs|js)$/.test(filename)) {
         await initCollections(projectRoot, config.srcDir, collectionsOptionsFor(astroHost?.config));
@@ -1562,7 +1567,6 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       // Forward to Astro host watcher — integrations like Nua CMS subscribe
       // to `change` / `add` / `unlink` events on `server.watcher`.
       if (astroHost) {
-        const absPath = path.join(srcDir, filename);
         // Node's fs.watch uses "rename" for both creation and deletion.
         // Check if the file still exists to distinguish add/change vs unlink.
         const exists = fs.existsSync(absPath);
@@ -1572,8 +1576,12 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
 
       await retrySetup(true);
       broadcastHmr(JSON.stringify({ type: hmrType }));
-    }),
-  );
+    });
+  const watcher = watch(srcDir, { recursive: true }, (_event, filename) => {
+    // Skip tmp files
+    if (!filename || filename.includes("_tmp_")) return;
+    return onSourceChange(path.join(srcDir, filename));
+  });
 
   try {
     watch(publicDir, { recursive: true }, () => {
@@ -1616,6 +1624,16 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
     }
   }
 
+  // Project files outside srcDir that the loaded modules reach, watched as pages load them. A
+  // collection root's watcher only reloads collections, so a module or glob there is still ours.
+  projectWatch = createProjectWatch({
+    projectRoot,
+    covered: [srcDir, publicDir],
+    ignored: [path.resolve(projectRoot, config.outDir)],
+    onChange: (file) => void onSourceChange(file),
+  });
+  projectWatch.sync();
+
   const displayHost = config.host === "0.0.0.0" ? "localhost" : config.host;
   console.log(`\n  pletivo v${PLETIVO_VERSION} dev server running at http://${displayHost}:${config.port}\n`);
 
@@ -1651,6 +1669,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
     if (shuttingDown) return;
     shuttingDown = true;
     watcher.close();
+    projectWatch?.close();
     configWatcher?.close();
     if (astroHost) {
       try {

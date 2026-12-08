@@ -4,8 +4,8 @@ import { scanRoutes } from "./router";
 import { compareRoutes, matchRoute, pageOutputPath, resolveScriptRoute, routePath as routePathOf, routeToOutputPath, type Route, type RouteParams, type StaticPath } from "@pletivo/core/router";
 import { createPaginate } from "@pletivo/core/paginate";
 import { escapeStyleEnd } from "@pletivo/core/inline-style";
+import { contentConfigCandidates } from "@pletivo/core/content/config-files";
 import {
-  CONTENT_CONFIG_CANDIDATES,
   collectionsOptionsFor,
   initCollections,
   getValidationFailures,
@@ -1565,7 +1565,8 @@ async function computeProjectConfigHash(
     "pletivo.config.ts",
     "pletivo.config.js",
     ...SVELTE_CONFIG_NAMES,
-    ...CONTENT_CONFIG_CANDIDATES.map((candidate) => path.join(config.srcDir, candidate)),
+    // Every candidate: one the flag ignores today is read once the flag goes.
+    ...contentConfigCandidates(false).map((candidate) => path.join(config.srcDir, candidate)),
     "tsconfig.json",
   ]) {
     const p = path.join(projectRoot, file);

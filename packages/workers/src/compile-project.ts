@@ -45,7 +45,14 @@ export type { CompiledProject, CompileProjectOptions } from "./compile/types.ts"
 export async function compileProject(options: CompileProjectOptions): Promise<CompiledProject> {
   const { compiler, cache } = options;
   const artifact = options.artifact?.resolver ?? EMPTY_ARTIFACT_RESOLVER;
-  const walk = new CompileWalk(options.files, artifact, options.srcDir, options.artifact?.islands ?? null, options.rootDir);
+  const walk = new CompileWalk(
+    options.files,
+    artifact,
+    options.srcDir,
+    options.artifact?.islands ?? null,
+    options.rootDir,
+    options.artifact?.prepared.artifact.config.astroCollections?.legacyCollections === true,
+  );
   const resolver = new ImportResolver(walk, {
     artifact,
     tailwind: options.tailwind,

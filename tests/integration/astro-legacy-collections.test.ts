@@ -1,6 +1,7 @@
 // An Astro project's content collections follow Astro 5.16's semantics: an unknown collection
 // warns and reads as empty, and under `legacy.collections` every folder of src/content/ is a
-// collection of the kind its files are. The expected page is Astro's own build of the fixture.
+// collection of the kind its files are, and only src/content/config.* is read. The expected page is
+// Astro's own build of the fixture.
 import { afterAll, expect, test } from "bun:test";
 import fs from "fs/promises";
 import path from "path";
@@ -20,8 +21,10 @@ test("build reads config-less folders by kind and treats an unknown collection a
   expect(await child.exited).toBe(0);
   expect(await Bun.file(path.join(root, "dist/index.html")).text()).toBe(
     "<!DOCTYPE html><ul><li>Ada Lovelace: Ada Lovelace</li><li>team/Grace Hopper: Grace Hopper</li></ul> " +
-      "<p>notes: First Note.md → first-note</p> <p>ada: Ada Lovelace</p> <p>missing: 0, undefined, 0</p>",
+      "<p>notes: First Note.md → first-note</p> <p>ada: Ada Lovelace</p> <p>missing: 0, undefined, 0</p> <p>posts: 0</p>",
   );
+  // Only src/content/config.* is read under the flag: posts, defined in src/content.config.mjs, is unknown.
+  expect(output).toContain('The collection "posts" does not exist or is empty.');
   expect(output).toContain(
     'The collection "missing" does not exist or is empty. Please check your content config file for errors.',
   );

@@ -7,6 +7,8 @@ import { offeredSuffix, type FrameworkCompiler } from "@pletivo/core/framework-c
 import { compileMdModule } from "../md-plugin";
 import type { SourceLoader } from "../code-occurrences";
 import { expandGlobs } from "../import-meta-glob";
+import { globDepKey } from "./glob-dep";
+import { tsconfigAliasTargets } from "../tsconfig";
 
 /**
  * Build the per-file static-import graph by parsing each source file's
@@ -121,8 +123,8 @@ async function scanImportsOf(file: string): Promise<Set<string>> {
 	let cssAssets: string[] = [];
 	/** Stylesheets an `.astro` `<style>` inlined, which land in the cached page too. */
 	const styleImports: string[] = [];
-	/** Directories an `import.meta.glob` lists: a file added there may join the page. */
-	const globBases: string[] = [];
+	/** The module's `import.meta.glob`s, as dep keys: a file that comes to match one joins the page. */
+	const globDeps: string[] = [];
 
 	if (ext === ".astro") {
 		try {
@@ -139,7 +141,7 @@ async function scanImportsOf(file: string): Promise<Set<string>> {
 					: `import ${JSON.stringify(script.src)};`
 			);
 			const globbed = globbedSource(result.code, file, "ts", true);
-			globBases.push(...globbed.bases);
+			globDeps.push(...globbed.globDeps);
 			scanSource = [globbed.code, ...scriptSources].join("\n");
 			cssAssets = result.css.flatMap((css) => cssAssetFiles(css, file));
 		} catch {
@@ -182,7 +184,7 @@ async function scanImportsOf(file: string): Promise<Set<string>> {
 
 	if (ext !== ".astro" && ext !== ".md") {
 		const globbed = globbedSource(scanSource, file, globLoader(scanExt), false);
-		globBases.push(...globbed.bases);
+		globDeps.push(...globbed.globDeps);
 		scanSource = globbed.code;
 	}
 
@@ -198,9 +200,7 @@ async function scanImportsOf(file: string): Promise<Set<string>> {
 	for (const asset of cssAssets) {
 		if (!(await isDirectory(asset))) out.add(asset);
 	}
-	for (const base of globBases) {
-		if (!base.includes("/node_modules/")) out.add(base);
-	}
+	for (const glob of globDeps) out.add(glob);
 	for (const stylesheet of styleImports) {
 		if (!stylesheet.includes("/node_modules/") && (!projectRoot || stylesheet.startsWith(projectRoot))) out.add(stylesheet);
 	}
@@ -240,13 +240,16 @@ async function compileFrameworkSource(source: string, file: string): Promise<{ c
  * `code` with its globs expanded as the loader expands them, so their matches are imports here
  * too. Without a project root, or when a glob is invalid, nothing is expanded: the loader names it.
  */
-function globbedSource(code: string, file: string, loader: SourceLoader, astro: boolean): { code: string; bases: string[] } {
-	if (!projectRoot) return { code, bases: [] };
+function globbedSource(code: string, file: string, loader: SourceLoader, astro: boolean): { code: string; globDeps: string[] } {
+	if (!projectRoot) return { code, globDeps: [] };
+	const root = projectRoot;
 	try {
-		const globbed = expandGlobs(code, file, loader, projectRoot, astro);
-		return globbed === null ? { code, bases: [] } : { code: globbed.code, bases: globbed.bases };
+		const globbed = expandGlobs(code, file, loader, root, astro);
+		if (globbed === null) return { code, globDeps: [] };
+		const globDeps = globbed.patterns.map((patterns) => globDepKey({ projectRoot: root, importer: file, patterns }));
+		return { code: globbed.code, globDeps };
 	} catch {
-		return { code, bases: [] };
+		return { code, globDeps: [] };
 	}
 }
 
@@ -285,6 +288,12 @@ async function resolveSpecifier(specifier: string, importer: string): Promise<st
 	if (clean.startsWith(".") || clean.startsWith("/")) {
 		candidate = path.isAbsolute(clean) ? clean : path.resolve(importerDir, clean);
 	} else {
+		// A tsconfig alias first, spelled out here: Bun's resolver returns the real path, which
+		// for a file reached through a symlink to outside the project leaves the project.
+		for (const target of tsconfigAliasTargets(clean, importerDir)) {
+			const aliased = await resolveFile(target, true);
+			if (aliased.length > 0) return inProject(aliased);
+		}
 		try {
 			candidate = Bun.resolveSync(clean, importerDir);
 		} catch {
@@ -293,8 +302,11 @@ async function resolveSpecifier(specifier: string, importer: string): Promise<st
 	}
 
 	if (!path.isAbsolute(candidate)) return [];
-	const resolved = await resolveFile(candidate, true);
-	return resolved.filter((file) => !file.includes("/node_modules/") && (!projectRoot || file.startsWith(projectRoot)));
+	return inProject(await resolveFile(candidate, true));
+}
+
+function inProject(files: readonly string[]): string[] {
+	return files.filter((file) => !file.includes("/node_modules/") && (!projectRoot || file.startsWith(projectRoot)));
 }
 
 /** Bun's extensions in Bun's order, then the ones only pletivo's loaders resolve. */
