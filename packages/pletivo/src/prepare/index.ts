@@ -24,6 +24,7 @@ import type { InlineStylesheets } from "@pletivo/core/assets-inline";
 import { readAssetsInlineLimit, readInlineStylesheets } from "../assets-inline";
 import { initAstroHost, type AstroHost } from "../astro-host/runner";
 import { srcDirMismatch } from "../astro-host/config-loader";
+import { projectMiddleware } from "../astro-host/middleware";
 import { bundlePageScripts } from "../astro-host/page-scripts";
 import { freezeViteVirtualModule } from "../astro-host/vite-plugins";
 import { loadConfig, type PletivoConfig } from "../config";
@@ -74,6 +75,7 @@ export async function prepare(root: string, options: PrepareOptions = {}): Promi
     ...unsupportedProjectSemantics(projectConfig),
     ...unsupportedSemantics(host),
     ...srcDirDiagnostics(projectRoot, srcDir, host),
+    ...middlewareDiagnostics(projectRoot, srcDir, host),
     ...markdown.diagnostics,
     ...routing.diagnostics,
     ...scopedStyle.diagnostics,
@@ -466,6 +468,19 @@ function unsupportedSemantics(host: AstroHost | null): PrepareDiagnostic[] {
   addScriptDiagnostic(diagnostics, "before-hydration", host.injectedBeforeHydrationScripts.length);
   addScriptDiagnostic(diagnostics, "page-ssr", host.injectedPageSsrScripts.length);
   return diagnostics;
+}
+
+/** Astro middleware, which the Workers host does not run: refused by name rather than skipped. */
+function middlewareDiagnostics(projectRoot: string, srcDir: string, host: AstroHost | null): PrepareDiagnostic[] {
+  return projectMiddleware(projectRoot, srcDir, host).map((entry) =>
+    entry.kind === "file"
+      ? { source: entry.source, hook: "middleware", reason: "Astro middleware is not run by the Workers host" }
+      : {
+          source: entry.source,
+          hook: "addMiddleware",
+          reason: `middleware ${entry.entrypoint} is not run by the Workers host`,
+        },
+  );
 }
 
 function srcDirDiagnostics(projectRoot: string, srcDir: string, host: AstroHost | null): PrepareDiagnostic[] {
