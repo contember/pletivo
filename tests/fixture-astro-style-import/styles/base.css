@@ -1,0 +1,3 @@
+@import "./nested/type.css";
+p { margin: 0; }
+.lead { background: url(./nested/dot.svg); }

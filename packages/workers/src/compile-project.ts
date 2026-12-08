@@ -95,7 +95,7 @@ async function linkPending(
     if (module.kind === "css") {
       await linkStylesheet(walk, resolver, module);
     } else {
-      await linkModule(walk, resolver, module, await compileCached(module, compiler, cache, options));
+      await linkModule(walk, resolver, module, await compileCached(module, compiler, cache, options, walk.sources));
     }
   }
 }

@@ -1,6 +1,7 @@
 /**
  * What one file compiled to, kept between renders: the work that depends only on
- * `(path, source, compiler)`. Freshness is `source ===`; see `docs/todos/023 §3–4`.
+ * `(path, source, compiler)`, plus the stylesheets a `<style>` `@import`s. Freshness is
+ * `source ===` and those stylesheets unchanged; see `docs/todos/023 §3–4`.
  * The check does not compare the compiler: an in-memory cache is bound to the one that
  * filled it, and a cache that outlives the process keys by `COMPILED_FILE_FORMAT` and the
  * host's compilers, see `CompileCache`.
@@ -19,7 +20,7 @@ import type { AstroStyles, StyleBlock } from "./compile/types.ts";
  * `@pletivo/core`'s `markdownModule` (the `.md` output), or to this package's exact
  * `sucrase` and `acorn` pins in `package.json`.
  */
-export const COMPILED_FILE_FORMAT = "1";
+export const COMPILED_FILE_FORMAT = "2";
 
 // A change to any of these key lists means bumping COMPILED_FILE_FORMAT.
 const COMPILED_FILE_KEYS = {
@@ -38,6 +39,7 @@ const COMPILED_FILE_KEYS = {
   globs: true,
   mdx: true,
   componentPaths: true,
+  styleImports: true,
 } satisfies Record<keyof CompiledFile, true>;
 const ASTRO_STYLES_KEYS = { scope: true, blocks: true } satisfies Record<keyof AstroStyles, true>;
 const STYLE_BLOCK_KEYS = { global: true, css: true } satisfies Record<keyof StyleBlock, true>;
@@ -51,7 +53,7 @@ const IMPORT_META_GLOB_KEYS = {
 
 /** One file's compile, everything the file set decides left out. */
 export interface CompiledFile {
-  /** The source this was built from; comparing it is the whole freshness check. */
+  /** The source this was built from; with `styleImports`, the whole freshness check. */
   source: string;
   /** Source interpretation; resolution is deliberately not cached with it. */
   kind: ModuleKind;
@@ -92,6 +94,11 @@ export interface CompiledFile {
   mdx: string | undefined;
   /** An `.mdx` module's `client:component-path` values as spelled; linking rewrites them. */
   componentPaths: readonly string[];
+  /**
+   * The project files a `.astro` `<style>` `@import` looked for, by key: the text inlined from
+   * each, or `null` for one that was absent.
+   */
+  styleImports: Readonly<Record<string, string | null>>;
 }
 
 /**
@@ -144,6 +151,7 @@ function chargeOf(entry: CompiledFile): number {
     for (const block of entry.styles.blocks) charge += block.css.length;
   }
   for (const script of entry.scripts) charge += script?.length ?? 0;
+  for (const [file, text] of Object.entries(entry.styleImports)) charge += file.length + (text?.length ?? 0);
   return charge;
 }
 

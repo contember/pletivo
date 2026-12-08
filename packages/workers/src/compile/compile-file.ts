@@ -3,13 +3,15 @@ import type { Node } from "@astrojs/compiler/types";
 import type { ScopedStyleStrategy } from "@pletivo/core/astro-host/scoped-style";
 import type { ArtifactTrailingSlash } from "@pletivo/core/artifact";
 import { normalizeRootRelativeFilename } from "@pletivo/core/astro-host/compile-options";
+import { inlineCssImports } from "@pletivo/core/css-inline-imports";
 import { markdownModule } from "@pletivo/core/content/markdown-module";
 import { foreignJsxMessage, frameworkOfJsxImportSource, jsxImportSourcePragma } from "@pletivo/core/framework-jsx";
 import { FRAMEWORK_RENDERERS_UNSUPPORTED } from "@pletivo/runtime/framework-components";
-import type { AstroCompiler } from "../astro-compiler.ts";
+import type { AstroCompiler, PreprocessedStyles } from "../astro-compiler.ts";
 import type { CompileCache, CompiledFile } from "../compile-cache.ts";
 import { IMPORT_META_ENV_GLOBAL } from "../env.ts";
-import { collectImports } from "../rewrite-imports.ts";
+import type { ProjectFiles } from "../project-store.ts";
+import { collectImports, resolveSpecifier } from "../rewrite-imports.ts";
 import { extractImportMetaGlobs } from "./import-meta-glob.ts";
 import { stripTypes, TranspileError } from "../transpile.ts";
 import { COMPILED, type ModuleKind } from "./module-kind.ts";
@@ -32,7 +34,8 @@ export interface AstroCompileOptions {
 }
 
 /**
- * One module's compile, from the cache when it holds this exact source and kind.
+ * One module's compile, from the cache when it holds this exact source and kind, and the
+ * stylesheets its `<style>` blocks `@import` from `files` are unchanged.
  * Cached only after a full compile, so a failure never poisons an entry.
  */
 export async function compileCached(
@@ -40,6 +43,7 @@ export async function compileCached(
   compiler: AstroCompiler,
   cache: CompileCache | undefined,
   options: AstroCompileOptions,
+  files: ProjectFiles,
 ): Promise<CompiledFile> {
   // Only the Astro compiler reads these; any other kind compiles the same either way.
   const astro = module.kind === "astro";
@@ -59,12 +63,13 @@ export async function compileCached(
     held.scopedStyleStrategy === scopedStyleStrategy &&
     held.compressHTML === compressHTML &&
     held.trailingSlash === trailingSlash &&
-    held.mdx === mdxIdentity
+    held.mdx === mdxIdentity &&
+    Object.entries(held.styleImports).every(([file, text]) => (files.get(file) ?? null) === text)
   ) {
     return held;
   }
   const entry = mdx === null
-    ? await compileFile(module, compiler, { annotateSourceFile: annotate, scopedStyleStrategy, compressHTML, trailingSlash })
+    ? await compileFile(module, compiler, { annotateSourceFile: annotate, scopedStyleStrategy, compressHTML, trailingSlash }, files)
     : await compileMdx(module, mdx);
   // Two compiles of one file can both miss an async store and both set; the source check keeps either entry correct.
   await cache?.set(module.compilePath, entry);
@@ -92,6 +97,7 @@ async function compileFile(
   module: SourceModule,
   compiler: AstroCompiler,
   { annotateSourceFile, scopedStyleStrategy, compressHTML, trailingSlash }: AstroCompileOptions,
+  files: ProjectFiles,
 ): Promise<CompiledFile> {
   const { source, compilePath, kind } = module;
   if (kind === "js") return fileEntry(source, source, null, kind, [], compilePath);
@@ -123,6 +129,10 @@ async function compileFile(
     );
   }
 
+  // A package component's `<style>` keeps its `@import`s: its files are not keyed by `compilePath`.
+  const styles = module.origin === "project"
+    ? await preprocessStyles(source, compilePath, compiler, files)
+    : { preprocessed: {}, imports: {} };
   const result = await compiler.transform(source, {
     filename: compilePath,
     // `compressHTML` is present exactly for an Astro project, the only kind the Bun host normalizes.
@@ -134,6 +144,7 @@ async function compileFile(
     // `data-astro-source-file` / `-loc` on every element, for a visual editor.
     annotateSourceFile,
     scopedStyleStrategy,
+    preprocessedStyles: styles.preprocessed,
   });
   const errors = (result.diagnostics ?? []).filter((diagnostic) => diagnostic.severity === 1);
   if (errors.length > 0) {
@@ -163,7 +174,58 @@ async function compileFile(
     annotated: annotateSourceFile,
     scopedStyleStrategy,
     compressHTML,
+    styleImports: styles.imports,
   };
+}
+
+/**
+ * Each plain-CSS `<style>` body with its `@import`s of project files inlined, as Astro's
+ * `preprocessStyle` does through Vite, so the compiler scopes the imported rules too.
+ * A relative specifier, or a bare one naming a file next to the importer as Vite tries
+ * first; anything else stays as written. Every file looked for is recorded, found or not.
+ */
+async function preprocessStyles(
+  source: string,
+  compilePath: string,
+  compiler: AstroCompiler,
+  files: ProjectFiles,
+): Promise<{ preprocessed: PreprocessedStyles; imports: Record<string, string | null> }> {
+  const preprocessed: Record<string, string> = {};
+  const imports: Record<string, string | null> = {};
+  if (!source.includes("@import")) return { preprocessed, imports };
+  const bodies: string[] = [];
+  const visit = (node: Node): void => {
+    if (is.element(node) && node.name === "style") {
+      const lang = node.attributes.find((attribute) => attribute.name === "lang")?.value ?? "css";
+      if (lang.toLowerCase() === "css") bodies.push(node.children.filter(is.text).map((child) => child.value).join(""));
+      return;
+    }
+    if (is.parent(node)) for (const child of node.children) visit(child);
+  };
+  visit((await compiler.parse(source)).ast);
+  const host = {
+    // The file next to the importer, or that name plus `.css`, as Vite's CSS resolver tries first.
+    resolve: async (specifier: string, importer: string) => {
+      if (specifier.startsWith("/")) return null;
+      const local = resolveSpecifier(importer, specifier.startsWith(".") ? specifier : `./${specifier}`);
+      const candidates = local.endsWith(".css") ? [local] : [local, `${local}.css`];
+      const found = candidates.find((candidate) => files.has(candidate));
+      if (found !== undefined) return found;
+      // Recorded absent: the entry is stale once one appears.
+      for (const candidate of candidates) imports[candidate] = null;
+      return null;
+    },
+    read: async (file: string) => {
+      const text = files.get(file) ?? null;
+      imports[file] = text;
+      return text;
+    },
+  };
+  for (const body of bodies) {
+    const inlined = await inlineCssImports(body, compilePath, host);
+    if (inlined.css !== body) preprocessed[body] = inlined.css;
+  }
+  return { preprocessed, imports };
 }
 
 /**
@@ -260,6 +322,7 @@ function fileEntry(
     globs,
     mdx: undefined,
     componentPaths: [],
+    styleImports: {},
   };
 }
 

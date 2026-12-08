@@ -2,12 +2,12 @@
  * The Astro compiler in a Worker Loader isolate of its own. The Go wasm's memory grows to
  * what the largest source needed and never shrinks, so a host whose own isolate is short
  * of memory compiles here. Same answers as `createAstroCompiler`, one `fetch` per call,
- * except that `resolvePath` and `preprocessStyle` cannot cross: there every import resolves
- * to its own specifier, as Pletivo asks, and styles are not preprocessed.
+ * except that `resolvePath` cannot cross: there every import resolves to its own specifier,
+ * as Pletivo asks. Styles cross preprocessed, as `preprocessedStyles`.
  */
 
-import type { ParseOptions, ParseResult, TransformOptions, TransformResult } from "@astrojs/compiler/types";
-import { astFromJson, transformData, type AstroCompiler } from "./astro-compiler.ts";
+import type { ParseOptions, ParseResult, TransformResult } from "@astrojs/compiler/types";
+import { astFromJson, transformData, type AstroCompiler, type PletivoTransformOptions } from "./astro-compiler.ts";
 import { parseCompilerReply, type CompilerIsolateReply, type CompilerIsolateRequest } from "./compiler-isolate-protocol.ts";
 import { isolateKey, programHash, type ExecutionNamespace, type IsolateKey } from "./execution-identity.ts";
 import {
@@ -19,7 +19,7 @@ import { IsolateProtocolError } from "./isolate-protocol.ts";
 import type { DynamicWorkerCode, WorkerLoaderBinding } from "./render.ts";
 
 /** Bumped when the request or reply changes, so a stale isolate is never reused. */
-const COMPILER_ISOLATE_ABI = "pletivo-compiler-v1";
+const COMPILER_ISOLATE_ABI = "pletivo-compiler-v2";
 
 export interface CompilerIsolateOptions {
   loader: WorkerLoaderBinding;
@@ -77,7 +77,7 @@ export function createIsolateAstroCompiler(options: CompilerIsolateOptions): Ast
   }
 
   return {
-    async transform(source: string, transformOptions: TransformOptions = {}): Promise<TransformResult> {
+    async transform(source: string, transformOptions: PletivoTransformOptions = {}): Promise<TransformResult> {
       const reply = await call({ op: "transform", source, options: transformData(transformOptions) });
       if (reply.status !== "transformed") throw new IsolateProtocolError("$.status", "expected transformed");
       return reply.result;

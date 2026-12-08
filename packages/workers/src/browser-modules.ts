@@ -355,6 +355,7 @@ async function scriptCode(
       scopedStyleStrategy: project.artifact?.prepared.artifact.config.scopedStyleStrategy,
       compressHTML: project.artifact?.prepared.artifact.config.compressHTML,
     },
+    project.files,
   );
   const code = compiled.scripts[index];
   if (code === undefined || code === null) {

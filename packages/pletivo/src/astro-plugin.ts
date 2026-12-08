@@ -33,6 +33,7 @@ import { envModuleSource, parseEnvConfig, type EnvField } from "./astro-env";
 import { substituteImportMetaEnv } from "./import-meta-env";
 import { collectCssSideEffectImports } from "./js-imported-css";
 import { rewriteSourceCssAssetUrls } from "./css-assets";
+import { inlineStyleImports } from "./style-imports";
 import { assertRenderableImports } from "./framework-components";
 import { materializeViteVirtualImports } from "./astro-host/vite-plugins";
 import { setScriptUrlResolver } from "@pletivo/runtime/script-registry";
@@ -89,6 +90,15 @@ interface AstroCssEntry {
   blocks: AstroStyleBlock[];
 }
 const astroCssMap = new Map<string, AstroCssEntry>();
+/** The stylesheets each component's `<style>` blocks inlined, by module id: dev re-renders on their edit. */
+const astroStyleImports = new Map<string, readonly string[]>();
+
+/** Whether a component's `<style>` inlined `file`, or looked for it, so its edit changes page HTML, not only the shared sheet. */
+export function isAstroStyleImport(file: string): boolean {
+  for (const files of astroStyleImports.values()) if (files.includes(file)) return true;
+  return false;
+}
+
 /**
  * A block's CSS with its relative `url()`s rewritten: it lands in the page, not beside the component.
  * Done when a page first takes the block, not at compile: a build sets up its asset output only after
@@ -339,6 +349,7 @@ async function orderContributors(
 
 export function clearAstroCss(): void {
   astroCssMap.clear();
+  astroStyleImports.clear();
   clearAstroImportGraph();
 }
 
@@ -452,6 +463,7 @@ export async function registerAstroPlugin(): Promise<void> {
         // Read per compile: `astro:config:setup` may have changed it through `updateConfig`.
         const astroConfig = getHost()?.config;
 
+        const styleImports: string[] = [];
         const result = await transform(source, {
           filename: rel,
           normalizedFilename: astroConfig ? normalizeFilename(cleanPath, astroConfig.root) : undefined,
@@ -460,6 +472,7 @@ export async function registerAstroPlugin(): Promise<void> {
           sourcemap: false,
           scopedStyleStrategy,
           resolvePath: async (specifier) => resolveComponentPath(specifier, cleanPath),
+          preprocessStyle: inlineStyleImports(cleanPath, styleImports),
         });
 
         if (result.diagnostics?.some((d) => d.severity === 1)) {
@@ -476,6 +489,8 @@ export async function registerAstroPlugin(): Promise<void> {
         // stops emitting it but our maps still hold the old entry, so
         // stale CSS/scripts keep landing on pages until restart.
         astroCssMap.delete(rel);
+        if (styleImports.length > 0) astroStyleImports.set(rel, styleImports);
+        else astroStyleImports.delete(rel);
         const scriptPrefix = `${rel}?astro&type=script&index=`;
         for (const id of hoistedScriptMap.keys()) {
           if (id.startsWith(scriptPrefix)) deleteHoistedScript(id);
