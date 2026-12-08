@@ -154,8 +154,12 @@ export function runWithBunContentRuntime<T>(fn: () => T): T {
 export function collectionsOptionsFor(config: AstroConfig | null | undefined): CollectionsOptions {
   if (!config) return {};
   const legacy = config.legacy;
-  const legacyCollections = typeof legacy === "object" && legacy !== null && Reflect.get(legacy, "collections") === true;
-  return { astro: { legacyCollections } };
+  const flag = typeof legacy === "object" && legacy !== null ? Reflect.get(legacy, "collections") : undefined;
+  // Astro's config schema rejects anything but a boolean; reading it as false would hide the typo.
+  if (flag !== undefined && typeof flag !== "boolean") {
+    throw new Error(`astro.config: legacy.collections must be a boolean, got ${JSON.stringify(flag)}`);
+  }
+  return { astro: { legacyCollections: flag === true } };
 }
 
 export * from "@pletivo/core/content/collection";
