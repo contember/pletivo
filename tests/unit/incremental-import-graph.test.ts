@@ -75,6 +75,12 @@ describe("collectStaticDeps", () => {
 		expect([...deps].sort()).toEqual([entry, util, helper].sort());
 	});
 
+	it("resolves a .js specifier to a .mts source when no .ts or .tsx is there", async () => {
+		const util = await write("util.mts", `export const u = 1;`);
+		const entry = await write("page.ts", `import { u } from "./util.js"; export const x = u;`);
+		expect([...(await collectStaticDeps(entry))].sort()).toEqual([entry, util].sort());
+	});
+
 	it("takes .tsx before .ts for an extensionless import, in Bun's order", async () => {
 		await write("Card.ts", `export const c = 1;`);
 		const tsx = await write("Card.tsx", `export const c = 2;`);

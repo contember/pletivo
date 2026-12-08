@@ -257,8 +257,8 @@ const RESOLVE_EXTENSIONS = [".tsx", ".jsx", ".mts", ".ts", ".mjs", ".js", ".cts"
 
 /** The TypeScript sources Bun tries for a missing `.js`-family file, in its order: `./util.js` → `util.ts`. */
 const TS_TWINS: Readonly<Record<string, readonly string[]>> = {
-	".js": [".ts", ".tsx"],
-	".jsx": [".ts", ".tsx"],
+	".js": [".ts", ".tsx", ".mts"],
+	".jsx": [".ts", ".tsx", ".mts"],
 	".mjs": [".mts"],
 	".cjs": [".cts"],
 };
@@ -270,13 +270,13 @@ const TS_TWINS: Readonly<Record<string, readonly string[]>> = {
  */
 async function resolveFile(candidate: string, followMain: boolean): Promise<string[]> {
 	if (await isFile(candidate)) return [candidate];
+	for (const ext of RESOLVE_EXTENSIONS) {
+		if (await isFile(candidate + ext)) return [candidate + ext];
+	}
 	const spelled = path.extname(candidate);
 	for (const twin of TS_TWINS[spelled] ?? []) {
 		const source = candidate.slice(0, -spelled.length) + twin;
 		if (await isFile(source)) return [source];
-	}
-	for (const ext of RESOLVE_EXTENSIONS) {
-		if (await isFile(candidate + ext)) return [candidate + ext];
 	}
 	const manifest = path.join(candidate, "package.json");
 	const hasManifest = await isFile(manifest);

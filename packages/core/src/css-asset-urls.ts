@@ -65,7 +65,7 @@ export function splitCssAssetRef(ref: string): CssAssetRef {
  */
 export function needsCssAssetFile(ref: CssAssetRef): boolean {
   // Also after a query: `?v=2#i`.
-  return ref.file.toLowerCase().endsWith(".svg") && ref.suffix.includes("#");
+  return ref.file.endsWith(".svg") && ref.suffix.includes("#");
 }
 
 /** Whether a target is left for the bundler to inline. */
