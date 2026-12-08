@@ -450,6 +450,8 @@ interface ContentGeneration {
   /** The project's source directory, relative to `configProjectRoot`. */
   configSrcDir: string;
   configVersion: number;
+  /** Astro's semantics for an unknown collection: a warning and no entries, instead of an error. */
+  astro: boolean;
   validationFailures: Array<{ collection: string; id: string; errors: string }>;
 }
 
@@ -467,12 +469,12 @@ export function createContentRuntime(host: ContentHost): ContentRuntime {
   const runtime = { host };
   runtimeStates.set(runtime, {
     nextConfigVersion: 0,
-    current: createGeneration("", "src", 0),
+    current: createGeneration("", "src", 0, false),
   });
   return runtime;
 }
 
-function createGeneration(projectRoot: string, srcDir: string, configVersion: number): ContentGeneration {
+function createGeneration(projectRoot: string, srcDir: string, configVersion: number, astro: boolean): ContentGeneration {
   return {
     collectionCache: new Map(),
     collectionInflight: new Map(),
@@ -482,6 +484,7 @@ function createGeneration(projectRoot: string, srcDir: string, configVersion: nu
     configProjectRoot: projectRoot,
     configSrcDir: srcDir,
     configVersion,
+    astro,
     validationFailures: [],
   };
 }
@@ -800,6 +803,15 @@ export function getValidationFailures(): ReadonlyArray<{ collection: string; id:
   return requireGeneration().validationFailures;
 }
 
+/** What `initCollections` needs to know about a project that its files do not say. */
+export interface CollectionsOptions {
+  /**
+   * Present exactly in an Astro project: an unknown collection then warns and reads as
+   * empty, as in Astro, instead of failing. `legacyCollections` is `legacy.collections`.
+   */
+  astro?: { legacyCollections: boolean };
+}
+
 /**
  * Load the project's collection definitions and drop every cached entry.
  *
@@ -808,15 +820,21 @@ export function getValidationFailures(): ReadonlyArray<{ collection: string; id:
  * runtime for a coherent build or dev-server lifecycle. Call this whenever that
  * runtime must observe a new project snapshot.
  */
-export async function initCollections(projectRoot: string, srcDir = "src"): Promise<void> {
+export async function initCollections(
+  projectRoot: string,
+  srcDir = "src",
+  options: CollectionsOptions = {},
+): Promise<void> {
   const runtime = requireRuntime();
   const state = requireState();
-  const generation = createGeneration(projectRoot, srcDir, ++state.nextConfigVersion);
+  const astro = options.astro !== undefined;
+  const generation = createGeneration(projectRoot, srcDir, ++state.nextConfigVersion, astro);
   state.current = generation;
+  const legacy = options.astro?.legacyCollections === true;
 
   generation.configLoad = runtime.host
     .loadConfig(projectRoot, generation.configVersion, srcDir)
-    .then((config) => withOrphanCollections(runtime.host, projectRoot, srcDir, config))
+    .then((config) => withOrphanCollections(runtime.host, projectRoot, srcDir, config, legacy))
     .then((config) => {
       if (state.current === generation) generation.collectionsConfig = config;
     });
@@ -836,30 +854,49 @@ export async function initCollections(projectRoot: string, srcDir = "src"): Prom
  * defined becomes a legacy content collection, with Astro's deprecation warning.
  * Only folders holding a content file are seen: a host scans files, and the
  * Workers host reads every file a scan reports.
+ *
+ * Under `legacy.collections` Astro skips that step and reads every folder by the
+ * kind of its files, loaders or not and without a warning: a folder of JSON/YAML
+ * only is a data collection. A folder holding both kinds, which Astro rejects, is
+ * read as content here.
  */
 async function withOrphanCollections(
   host: ContentHost,
   projectRoot: string,
   srcDir: string,
   config: Record<string, CollectionConfig>,
+  legacy: boolean,
 ): Promise<Record<string, CollectionConfig>> {
-  if (Object.values(config).some((collection) => collection.loader !== undefined || collection.directory !== undefined)) {
+  if (!legacy && Object.values(config).some((collection) => collection.loader !== undefined || collection.directory !== undefined)) {
     return config;
   }
-  const scan = await host.scan(projectRoot, joinRelative(srcDir, "content"), `*/${LEGACY_CONTENT_PATTERN}`);
-  const orphans = new Set<string>();
-  for (const { entry } of scan.files) {
-    const name = entry.slice(0, entry.indexOf("/"));
-    if (!name.startsWith("_") && !name.startsWith(".") && !Object.hasOwn(config, name)) orphans.add(name);
+  const contentDir = joinRelative(srcDir, "content");
+  const undefinedFolders = async (pattern: string): Promise<Set<string>> => {
+    const scan = await host.scan(projectRoot, contentDir, `*/${pattern}`);
+    const names = new Set<string>();
+    for (const { entry } of scan.files) {
+      const segments = entry.split("/");
+      const name = segments[0] ?? "";
+      // Astro's legacy collections ignore a `_`-prefixed path anywhere below the folder too.
+      if (legacy && segments.some((segment) => segment.startsWith("_"))) continue;
+      if (!name.startsWith("_") && !name.startsWith(".") && !Object.hasOwn(config, name)) names.add(name);
+    }
+    return names;
+  };
+  const content = await undefinedFolders(LEGACY_CONTENT_PATTERN);
+  const data = legacy ? await undefinedFolders(LEGACY_DATA_PATTERN) : new Set<string>();
+  for (const name of content) data.delete(name);
+  if (content.size === 0 && data.size === 0) return config;
+  if (!legacy) {
+    console.warn(
+      `Auto-generating collections for folders in "${joinRelative(srcDir, "content/")}" that are not defined as collections.\n` +
+        `This is deprecated, so you should define these collections yourself in "${joinRelative(srcDir, "content.config.ts")}".\n` +
+        `The following collections have been auto-generated: ${[...content].join(", ")}`,
+    );
   }
-  if (orphans.size === 0) return config;
-  console.warn(
-    `Auto-generating collections for folders in "${joinRelative(srcDir, "content/")}" that are not defined as collections.\n` +
-      `This is deprecated, so you should define these collections yourself in "${joinRelative(srcDir, "content.config.ts")}".\n` +
-      `The following collections have been auto-generated: ${[...orphans].join(", ")}`,
-  );
   const collections = { ...config };
-  for (const name of orphans) collections[name] = {};
+  for (const name of content) collections[name] = {};
+  for (const name of data) collections[name] = { type: "data" };
   return collections;
 }
 
@@ -897,6 +934,20 @@ export async function getCollection(
   name: string,
   filter?: (entry: CollectionEntry) => boolean,
 ): Promise<CollectionEntry[]> {
+  const entries = await entriesOf(
+    name,
+    `The collection ${JSON.stringify(name)} does not exist or is empty. Please check your content config file for errors.`,
+  );
+  if (!entries) return [];
+  // A new array on each call, as Astro's: a page that sorts or splices it leaves the cache alone.
+  return filter ? entries.filter(filter) : [...entries];
+}
+
+/**
+ * A collection's cached entries, loading them on first use. An unknown collection fails,
+ * except in an Astro project, which warns `unknownWarning` (each caller's Astro message) and gets null.
+ */
+async function entriesOf(name: string, unknownWarning: string): Promise<CollectionEntry[] | null> {
   const runtime = requireRuntime();
   const generation = requireGeneration();
   if (!generation.collectionsConfig) {
@@ -905,6 +956,10 @@ export async function getCollection(
 
   const config = generation.collectionsConfig[name];
   if (!config) {
+    if (generation.astro) {
+      console.warn(unknownWarning);
+      return null;
+    }
     throw new Error(
       `Collection "${name}" not found. Define it in ` +
         `${joinRelative(generation.configSrcDir, "content.config.ts")} or ${joinRelative(generation.configSrcDir, "content/config.ts")}`,
@@ -936,8 +991,7 @@ export async function getCollection(
   // pages that hit the warm `collectionCache` would record nothing
   // and would happily serve stale HTML after a content edit.
   republishCollectionDeps(runtime, generation, name);
-  // A new array on each call, as Astro's: a page that sorts or splices it leaves the cache alone.
-  return filter ? entries.filter(filter) : [...entries];
+  return entries;
 }
 
 function republishCollectionDeps(
@@ -1021,16 +1075,19 @@ function withLegacyRender(entry: InternalCollectionEntry, isMdx: boolean): void 
   };
 }
 
-export async function getEntry<T = Record<string, unknown>>(
-  nameOrRef:
-    | string
-    | Reference
-    | { collection: string; id: string }
-    | { collection: string; slug: string }
-    | undefined
-    | null,
+type EntryLookup =
+  | string
+  | Reference
+  | { collection: string; id: string }
+  | { collection: string; slug: string }
+  | undefined
+  | null;
+
+export function getEntry<T = Record<string, unknown>>(
+  nameOrRef: EntryLookup,
   id?: string,
-): Promise<CollectionEntry<T> | undefined> {
+): Promise<CollectionEntry<T> | undefined>;
+export async function getEntry(nameOrRef: EntryLookup, id?: string): Promise<CollectionEntry | undefined> {
   if (nameOrRef == null) return undefined;
   let collectionName: string;
   let entryId: string;
@@ -1042,26 +1099,33 @@ export async function getEntry<T = Record<string, unknown>>(
     collectionName = nameOrRef.collection;
     entryId = "id" in nameOrRef ? nameOrRef.id : nameOrRef.slug;
   }
-  const entries = await getCollection<T>(collectionName);
-  return entries.find((e) => (e.slug ?? e.id) === entryId);
+  const entries = await entriesOf(collectionName, unknownCollectionWarning(collectionName));
+  return entries?.find((e) => (e.slug ?? e.id) === entryId);
+}
+
+/** What Astro's `getEntry`, `getEntryBySlug` and `getDataEntryById` warn for an unknown collection. */
+function unknownCollectionWarning(name: string): string {
+  return `The collection ${JSON.stringify(name)} does not exist. Please ensure it is defined in your content config.`;
 }
 
 /** Astro 5's deprecated `getEntryBySlug(collection, slug)`: a content entry by its slug. */
-export async function getEntryBySlug<T = Record<string, unknown>>(
+export function getEntryBySlug<T = Record<string, unknown>>(
   collection: string,
   slug: string,
-): Promise<CollectionEntry<T> | undefined> {
-  const entries = await getCollection<T>(collection);
-  return entries.find((e) => e.slug === slug);
+): Promise<CollectionEntry<T> | undefined>;
+export async function getEntryBySlug(collection: string, slug: string): Promise<CollectionEntry | undefined> {
+  const entries = await entriesOf(collection, unknownCollectionWarning(collection));
+  return entries?.find((e) => e.slug === slug);
 }
 
 /** Astro 5's deprecated `getDataEntryById(collection, id)`: an entry by its id. */
-export async function getDataEntryById<T = Record<string, unknown>>(
+export function getDataEntryById<T = Record<string, unknown>>(
   collection: string,
   id: string,
-): Promise<CollectionEntry<T> | undefined> {
-  const entries = await getCollection<T>(collection);
-  return entries.find((e) => e.id === id);
+): Promise<CollectionEntry<T> | undefined>;
+export async function getDataEntryById(collection: string, id: string): Promise<CollectionEntry | undefined> {
+  const entries = await entriesOf(collection, unknownCollectionWarning(collection));
+  return entries?.find((e) => e.id === id);
 }
 
 // ── Internal ──
