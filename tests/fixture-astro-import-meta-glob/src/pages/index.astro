@@ -1,0 +1,13 @@
+---
+import { names, values } from "../lib/glob";
+
+const posts = await Astro.glob("../posts/**/*.md");
+const lazy = import.meta.glob("/src/posts/*.md");
+const first = await lazy["/src/posts/a.md"]();
+const titles = posts.map((post) => post.frontmatter.title);
+---
+<p>titles: {titles.join(",")}</p>
+<p>lazy: {Object.keys(lazy).join(",")} {first.frontmatter.title}</p>
+<p>values: {JSON.stringify(values)}</p>
+<p>names: {names.join(",")}</p>
+<p>text: import.meta.glob("./x") stays text</p>

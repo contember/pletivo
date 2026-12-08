@@ -31,6 +31,7 @@ import { astroConfigModuleSource } from "./astro-config-module";
 import type { AstroConfig } from "@pletivo/core/astro-host/types";
 import { envModuleSource, parseEnvConfig, type EnvField } from "./astro-env";
 import { substituteImportMetaEnv } from "./import-meta-env";
+import { expandModuleGlobs } from "./import-meta-glob";
 import { collectCssSideEffectImports } from "./js-imported-css";
 import { rewriteSourceCssAssetUrls } from "./css-assets";
 import { inlineStyleImports } from "./style-imports";
@@ -500,7 +501,9 @@ export async function registerAstroPlugin(): Promise<void> {
         // list is the one Bun will execute. Feeds the cascade ordering of the
         // CSS collected below (astro-css-order.ts) and the refusal of framework
         // components pletivo cannot render (framework-components.ts).
-        const imports = recordAstroImports(cleanPath, result.code);
+        // First, so the imports a glob adds are the module's imports everywhere below.
+        const compiledCode = expandModuleGlobs(result.code, cleanPath, "ts", true)?.code ?? result.code;
+        const imports = recordAstroImports(cleanPath, compiledCode);
         assertRenderableImports(cleanPath, imports);
 
         // Collect CSS emitted by the Astro compiler. Each `result.css[]`
@@ -542,7 +545,7 @@ export async function registerAstroPlugin(): Promise<void> {
         // CSS content is already captured above via `result.css`. Multiple
         // <style> blocks produce back-to-back imports on a single line, so
         // the regex must not require each to be on its own line.
-        let cleanedCode = result.code.replace(
+        let cleanedCode = compiledCode.replace(
           /import\s+['"][^'"]*\?astro&type=style[^'"]*['"];?/g,
           "",
         );

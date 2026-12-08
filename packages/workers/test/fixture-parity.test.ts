@@ -324,6 +324,16 @@ describe("byte parity with pletivo build", () => {
   );
 
   test(
+    "import.meta.glob and Astro.glob expand as the build expands them",
+    async () => {
+      const { ok, output } = await localParity("tests/fixture-astro-import-meta-glob");
+      expect(output).toContain("1/1 byte-identical");
+      expect(ok).toBe(true);
+    },
+    60_000,
+  );
+
+  test(
     "an Astro project's collections follow Astro's semantics, legacy.collections included",
     async () => {
       const { ok, output } = await localParity("tests/fixture-astro-legacy-collections");

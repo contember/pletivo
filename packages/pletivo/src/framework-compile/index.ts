@@ -8,6 +8,7 @@ import type { BunPlugin } from "bun";
 import type { AstroRendererEntry } from "@pletivo/core/astro-host/renderers";
 import { offeredSuffix, type FrameworkCompileTarget, type FrameworkCompiler } from "@pletivo/core/framework-compile/types";
 import { isProjectSourceFile } from "../project-source-plugin";
+import { expandModuleGlobs } from "../import-meta-glob";
 import { loadJsxCompiler } from "./jsx";
 import { loadSvelteCompiler } from "./svelte";
 import { loadVueCompiler } from "./vue";
@@ -80,7 +81,8 @@ export function frameworkCompilePlugin(options: FrameworkCompilePluginOptions): 
           const output = await compiler.compile({ source, filename, target: options.target });
           if (!output) continue;
           if (output.css !== null) options.onCss(filename, output.css);
-          return { contents: bust(output.code), loader: output.loader };
+          const code = expandModuleGlobs(output.code, filename, output.loader, false)?.code ?? output.code;
+          return { contents: bust(code), loader: output.loader };
         }
         // A Bun runtime plugin must return a module: no later plugin sees this file.
         const loader = FALLBACK_LOADERS[path.extname(filename)];
