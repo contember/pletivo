@@ -34,6 +34,8 @@ const ASTRO_BUILD: Record<string, string> = {
   "self-rewrite/index.html": "Loop Detected",
   // The page rendered, but the middleware answered with its own text.
   "custom-text/index.html": "CUSTOM TEXT",
+  // The middleware stripped every comment, pletivo's page marker too: still written as the page.
+  "comment-stripped/index.html": "<!DOCTYPE html><p>comment-stripped: pre,user,post id=none</p>",
   // The page's own response is the page, whatever content-type it set.
   "svg/index.html": '<!DOCTYPE html><svg xmlns="http://www.w3.org/2000/svg"><title>svg</title></svg>',
   "redir/index.html": redirectPage("/redir/", 302),
@@ -139,10 +141,10 @@ test("an edit to a module the middleware imports re-renders every page of an inc
   const project = await copyFixture("tmp-astro-middleware-incremental-");
   try {
     expect((await build(project, ["--incremental"])).code).toBe(0);
-    expect((await build(project, ["--incremental"])).output).toContain("0 rendered + 24 cached");
+    expect((await build(project, ["--incremental"])).output).toContain("0 rendered + 25 cached");
     await fs.writeFile(path.join(project, "src/lib/trail.ts"), 'export const USER = "edited";\n');
     const warm = await build(project, ["--incremental"]);
-    expect(warm.output).toContain("24 rendered + 0 cached");
+    expect(warm.output).toContain("25 rendered + 0 cached");
     expect(await Bun.file(path.join(project, "dist/index.html")).text()).toBe("<!DOCTYPE html><p>index: pre,edited,post id=none</p>");
   } finally {
     await fs.rm(project, { recursive: true, force: true });

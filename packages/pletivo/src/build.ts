@@ -428,8 +428,12 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
     }
     const text = await responseText(response, routePattern);
     // pletivo adds a page's CSS, scripts and doctype after the middleware ran, from the build's CSS
-    // plan: a text body still carrying a page's render is written as a page, any other as it is.
-    const asPage = pageResponses.has(response) || (hasPageRender(text) && isTextResponse(response));
+    // plan: a text body still carrying a page's render is written as a page, any other as it is. A
+    // middleware that strips comments drops the marker, so HTML after a page rendered counts too;
+    // its own HTML after `next()` then gets the page's doctype and CSS, which Astro would not add.
+    const asPage =
+      pageResponses.has(response) ||
+      (isTextResponse(response) && (hasPageRender(text) || (pageRenders.has(pageContext) && HTML_TAG.test(text))));
     if (!asPage) rawOutputs.add(pageContext);
     return withoutPageRender(text);
   }
@@ -1784,6 +1788,8 @@ export async function renderEndpoint(
  * to be the page after middleware rewraps it as a new Response. Removed before anything is written.
  */
 const PAGE_RENDER = "<!--pletivo:page-render-->";
+
+const HTML_TAG = /<\/?[a-z][^>]*>/i;
 
 /** A middleware may change the body's case, so the marker is matched without it. */
 function hasPageRender(text: string): boolean {

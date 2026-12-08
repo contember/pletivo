@@ -48,6 +48,11 @@ const answers = defineMiddleware(async (context, next) => {
   // A loop through next() and the target's Astro.rewrite.
   if (path.startsWith("/next-loop")) return next("/self-rewrite/");
   if (path.startsWith("/post-rewrite")) return context.rewrite("/echo/");
+  // Comments stripped, the page marker with them: still the page.
+  if (path.startsWith("/comment-stripped")) {
+    const response = await next();
+    return new Response((await response.text()).replace(/<!--[\s\S]*?-->/g, ""), response);
+  }
   if (path.startsWith("/uppercased")) {
     const response = await next();
     return new Response((await response.text()).toUpperCase(), response);
