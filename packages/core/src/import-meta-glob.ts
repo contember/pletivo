@@ -40,11 +40,11 @@ export class ImportMetaGlobError extends Error {
 
 /** Where `import.meta.glob` may start; a host that cannot parse the file checks each match is code. */
 export const IMPORT_META_GLOB_PATTERN = /\bimport\s*\.\s*meta\s*\.\s*glob\b/g;
-/** Where an `Astro.glob(` call may start, as Astro's own check spells it (`Astro2` too). */
-export const ASTRO_GLOB_PATTERN = /\bAstro2?\s*\.\s*glob(?=\s*\()/g;
+/** Where an `Astro.glob` call may start (`Astro2` too); type arguments may follow it. */
+export const ASTRO_GLOB_PATTERN = /\bAstro2?\s*\.\s*glob\b/g;
 
 const MENTION = /\bimport\s*\.\s*meta\s*\.\s*glob\b/;
-const ASTRO_MENTION = /\bAstro2?\s*\.\s*glob\s*\(/;
+const ASTRO_MENTION = /\bAstro2?\s*\.\s*glob\b/;
 const PARSE_OPTIONS: Options = { ecmaVersion: "latest", sourceType: "module", allowAwaitOutsideFunction: true };
 
 /** A call found in the code: its span and its arguments, with offsets into that code. */
@@ -74,7 +74,7 @@ export function extractImportMetaGlobs(
     calls = [];
     findCalls(program, isImportMetaGlob, calls);
   } else {
-    calls = starts.map((start) => callAt(code, start, IMPORT_META_GLOB_PATTERN, file));
+    calls = callsAt(code, starts, IMPORT_META_GLOB_PATTERN, file);
   }
 
   const globs: ImportMetaGlob[] = [];
@@ -101,7 +101,7 @@ export function rewriteAstroGlobs(code: string, file: string, starts?: readonly 
     calls = [];
     findCalls(program, isAstroGlob, calls);
   } else {
-    calls = starts.map((start) => callAt(code, start, ASTRO_GLOB_PATTERN, file));
+    calls = callsAt(code, starts, ASTRO_GLOB_PATTERN, file);
   }
   let out = code;
   calls.sort((left, right) => right.start - left.start);
@@ -129,7 +129,7 @@ export function expandImportMetaGlobs(
   let out = code;
 
   for (const [globIndex, glob] of globs.entries()) {
-    const matches = matchGlob(glob, files, importerDir, importer);
+    const matches = matchGlob(glob, files, importer);
     const entries = matches.map(({ key, file }, matchIndex) => {
       const specifier = relativeSpecifier(importerDir, file) + (glob.query ?? "");
       specifiers.push(specifier);
@@ -143,7 +143,8 @@ export function expandImportMetaGlobs(
       const loaded = pick === "" ? `import(${literal})` : `import(${literal}).then((module) => module${pick})`;
       return `${JSON.stringify(key)}: () => ${loaded}`;
     });
-    out = out.split(glob.placeholder).join(`{${entries.join(", ")}}`);
+    // Parenthesized, so `() => import.meta.glob(…)` returns the object rather than opening a block.
+    out = out.split(glob.placeholder).join(`({${entries.join(", ")}})`);
   }
   return { code: declarations.length === 0 ? out : `${declarations.join("\n")}\n${out}`, specifiers };
 }
@@ -155,36 +156,44 @@ export function expandImportMetaGlobs(
 export function importMetaGlobBases(glob: ImportMetaGlob, importer: string): string[] {
   const bases = new Set<string>();
   for (const { pattern, negated } of projectPatterns(glob, importer)) {
-    if (negated) continue;
-    const segments = pattern.split("/");
-    const literal: string[] = [];
-    // The last segment names files; a literal one is a file, so its directory is the base.
-    for (const segment of segments.slice(0, -1)) {
-      if (/[*?{[]/.test(segment)) break;
-      literal.push(segment);
-    }
-    bases.add(literal.join("/"));
+    if (!negated) bases.add(patternBase(pattern));
   }
   return [...bases];
 }
 
-function matchGlob(
-  glob: ImportMetaGlob,
-  files: readonly string[],
-  importerDir: string,
-  importer: string,
-): { key: string; file: string }[] {
+/** The literal directory a pattern (a project path) starts with. */
+function patternBase(pattern: string): string {
+  const literal: string[] = [];
+  // The last segment names files; a literal one is a file, so its directory is the base.
+  for (const segment of pattern.split("/").slice(0, -1)) {
+    if (/[*?{[]/.test(segment)) break;
+    literal.push(segment);
+  }
+  return literal.join("/");
+}
+
+/** The files a glob matches, in path order as Vite lists them, each with its key. */
+function matchGlob(glob: ImportMetaGlob, files: readonly string[], importer: string): { key: string; file: string }[] {
   const include: ((file: string) => boolean)[] = [];
   const exclude: ((file: string) => boolean)[] = [];
-  let relative: boolean | null = null;
-  for (const { pattern, negated, written } of projectPatterns(glob, importer)) {
-    if (!negated) relative ??= !written.startsWith("/");
-    (negated ? exclude : include).push(globMatcher(pattern));
+  for (const { pattern, negated } of projectPatterns(glob, importer)) {
+    const matches = globMatcher(pattern);
+    if (negated) {
+      exclude.push(matches);
+      continue;
+    }
+    // Vite ignores `node_modules` below the base by default; a pattern may still start inside one.
+    const base = patternBase(pattern);
+    const below = base === "" ? 0 : base.length + 1;
+    include.push((file) => matches(file) && !file.slice(below).split("/").includes("node_modules"));
   }
+  // As Vite decides it: keys are importer-relative only when no pattern is root-relative.
+  const relative = glob.patterns.every((pattern) => pattern.startsWith(".") || pattern.startsWith("!"));
+  const importerDir = directoryOf(importer);
   return files
     .filter((file) => include.some((match) => match(file)) && !exclude.some((match) => match(file)))
-    .map((file) => ({ key: relative === true ? relativeSpecifier(importerDir, file) : `/${file}`, file }))
-    .sort((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0));
+    .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
+    .map((file) => ({ key: relative ? relativeSpecifier(importerDir, file) : `/${file}`, file }));
 }
 
 /** Each pattern as a project path, refusing one without a root or relative prefix. */
@@ -198,13 +207,27 @@ function projectPatterns(
     const written = negated ? entry.slice(1) : entry;
     if (written.startsWith("/")) return { pattern: written.slice(1), negated, written };
     if (written.startsWith("./") || written.startsWith("../")) {
-      return { pattern: normalizeProjectPath(importerDir === "" ? written : `${importerDir}/${written}`), negated, written };
+      const joined = importerDir === "" ? written : `${importerDir}/${written}`;
+      if (climbsAboveRoot(joined)) {
+        throw new ImportMetaGlobError(importer, `import.meta.glob pattern ${JSON.stringify(entry)} leaves the project root`);
+      }
+      return { pattern: normalizeProjectPath(joined), negated, written };
     }
     throw new ImportMetaGlobError(
       importer,
       `import.meta.glob pattern ${JSON.stringify(entry)} must start with "/", "./" or "../"`,
     );
   });
+}
+
+function climbsAboveRoot(path: string): boolean {
+  let depth = 0;
+  for (const segment of path.split("/")) {
+    if (segment === "..") depth--;
+    else if (segment !== "" && segment !== ".") depth++;
+    if (depth < 0) return true;
+  }
+  return false;
 }
 
 function directoryOf(file: string): string {
@@ -252,19 +275,24 @@ function findCalls(node: unknown, matches: (callee: unknown) => boolean, calls: 
   }
 }
 
+function callsAt(code: string, starts: readonly number[], pattern: RegExp, file: string): Call[] {
+  return starts.flatMap((start) => callAt(code, start, pattern, file) ?? []);
+}
+
 /**
  * The call whose callee `pattern` matches at `start`, in code that need not be JavaScript
  * around it: TypeScript type arguments after the callee are skipped, and only the argument
- * list is parsed.
+ * list is parsed. Null when the callee is not called there (`typeof import.meta.glob`), which
+ * Vite and Astro leave alone too.
  */
-function callAt(code: string, start: number, pattern: RegExp, file: string): Call {
+function callAt(code: string, start: number, pattern: RegExp, file: string): Call | null {
   const callee = new RegExp(pattern.source, "y");
   callee.lastIndex = start;
   const match = callee.exec(code);
   if (match === null) throw new Error(`[pletivo] no call starts at offset ${start} of ${file}`);
-  let at = skipSpace(code, start + match[0].length);
-  if (code[at] === "<") at = skipSpace(code, skipTypeArguments(code, at));
-  if (code[at] !== "(") throw new ImportMetaGlobError(file, `${match[0]} must be called directly`);
+  let at = skipTrivia(code, start + match[0].length);
+  if (code[at] === "<") at = skipTrivia(code, skipTypeArguments(code, at));
+  if (code[at] !== "(") return null;
   const close = closingParen(code, at);
   if (close === -1) throw new ImportMetaGlobError(file, `${match[0]}(…) is not closed`);
   // `f` stands in for the callee, so the argument list parses as a call on its own.
@@ -287,17 +315,31 @@ function callAt(code: string, start: number, pattern: RegExp, file: string): Cal
   };
 }
 
-function skipSpace(code: string, at: number): number {
-  while (at < code.length && /\s/.test(code[at] ?? "")) at++;
+/** Past whitespace and comments. */
+function skipTrivia(code: string, at: number): number {
+  while (at < code.length) {
+    if (/\s/.test(code[at] ?? "")) {
+      at++;
+    } else if (code.startsWith("//", at)) {
+      const newline = code.indexOf("\n", at);
+      at = newline === -1 ? code.length : newline;
+    } else if (code.startsWith("/*", at)) {
+      const end = code.indexOf("*/", at + 2);
+      at = end === -1 ? code.length : end + 2;
+    } else {
+      break;
+    }
+  }
   return at;
 }
 
-/** Past the `>` closing the type arguments that open at `at`; a `=>` inside is not one. */
+/** Past the `>` closing the type arguments that open at `at`; a `=>` or a string inside is not one. */
 function skipTypeArguments(code: string, at: number): number {
   let depth = 0;
   for (let i = at; i < code.length; i++) {
     const char = code[i];
-    if (char === "<") depth++;
+    if (char === "'" || char === '"' || char === "`") i = endOfQuoted(code, i, char);
+    else if (char === "<") depth++;
     else if (char === ">" && code[i - 1] !== "=") {
       depth--;
       if (depth === 0) return i + 1;
@@ -381,6 +423,7 @@ function globArguments(args: unknown[], file: string): Omit<ImportMetaGlob, "pla
   let eager = false;
   let importName: string | null = null;
   let query: string | null = null;
+  let as: string | null = null;
   if (optionsNode !== undefined) {
     if (nodeType(optionsNode) !== "ObjectExpression") throw unsupported("the options must be an object literal");
     for (const option of arrayProperty(optionsNode, "properties")) {
@@ -396,7 +439,7 @@ function globArguments(args: unknown[], file: string): Omit<ImportMetaGlob, "pla
         const written = stringLiteral(value) ?? "";
         query = written.startsWith("?") ? written : `?${written}`;
       } else if (key === "as" && stringLiteral(value) !== null) {
-        query = `?${stringLiteral(value)}`;
+        as = stringLiteral(value);
       } else if (key === "exhaustive" && literalValue(value) === false) {
         // The default; node_modules and dotfiles are never listed here anyway.
       } else {
@@ -404,7 +447,19 @@ function globArguments(args: unknown[], file: string): Omit<ImportMetaGlob, "pla
       }
     }
   }
-  return { patterns, eager, importName, query };
+  if (as !== null) {
+    if (query !== null) throw unsupported('options "as" and "query" cannot be used together');
+    query = `?${as}`;
+    // Vite's legacy `as: "raw" | "url"` gives each file's default export, its text or URL.
+    if (as === "raw" || as === "url") {
+      if (importName !== null && importName !== "default" && importName !== "*") {
+        throw unsupported(`option "import" can only be "default" or "*" when "as" is ${JSON.stringify(as)}`);
+      }
+      importName ??= "default";
+    }
+  }
+  // `*` is the whole module, as no `import` at all.
+  return { patterns, eager, importName: importName === "*" ? null : importName, query };
 }
 
 function stringLiteral(node: unknown): string | null {

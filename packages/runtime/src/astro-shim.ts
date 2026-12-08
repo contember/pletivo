@@ -662,7 +662,7 @@ export function createAstro(_site?: string): { glob: typeof astroGlob } {
  * `Astro.glob(import.meta.glob(pattern), () => pattern)`, so every match loads here.
  * A string means the rewrite did not run: the call is outside an `.astro` file.
  */
-export async function astroGlob(matches: unknown, pattern?: () => string): Promise<unknown[]> {
+export function astroGlob(matches: unknown, pattern?: () => string): Promise<unknown[]> {
   console.warn(
     "Astro.glob is deprecated and will be removed in a future major version of Astro.\n" +
       "Use import.meta.glob instead: https://vitejs.dev/guide/features.html#glob-import",
