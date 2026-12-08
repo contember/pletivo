@@ -62,7 +62,8 @@ describe("compiler isolate", () => {
   test("compiles a <style> body as preprocessed, which crosses as data", async () => {
     const entry = createCompilerEntry(astroWasm);
     const { loader } = loaderAnswering((request) => entry.fetch(request));
-    const source = `<p>x</p>\n<style>@import "./a.css";</style>\n<style>p { margin: 0 }</style>\n`;
+    // The scss block has the plain block's body, and is answered as written.
+    const source = `<p>x</p>\n<style>@import "./a.css";</style>\n<style>p { margin: 0 }</style>\n<style lang="scss">@import "./a.css";</style>\n`;
     const transformed = await compilerOver(loader).transform(source, {
       ...OPTIONS,
       preprocessedStyles: { '@import "./a.css";': "p { color: red }" },
@@ -70,6 +71,7 @@ describe("compiler isolate", () => {
     expect(transformed.css).toEqual([
       expect.stringMatching(/^p:where\(\.astro-\w+\)\{color:red\}$/),
       expect.stringMatching(/^p:where\(\.astro-\w+\)\{margin:0\}$/),
+      '@import"./a.css";',
     ]);
   });
 

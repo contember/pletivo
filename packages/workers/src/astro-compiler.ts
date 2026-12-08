@@ -26,8 +26,8 @@ export interface RawCompilerApi {
 }
 
 /**
- * A `<style>` body, as the compiler hands it to `preprocessStyle`, to what that answers for it.
- * Data, unlike the callback, so it crosses to a compiler isolate.
+ * A plain-CSS `<style>` body, as the compiler hands it to `preprocessStyle`, to what that
+ * answers for it. Data, unlike the callback, so it crosses to a compiler isolate.
  */
 export type PreprocessedStyles = Readonly<Record<string, string>>;
 
@@ -67,8 +67,12 @@ function goOptions(options: PletivoTransformOptions): TransformOptions {
   return {
     ...rest,
     // A promise every time: the Go program awaits the answer, and panics on a `null` one.
-    preprocessStyle: async (content) => ({
-      code: Object.hasOwn(preprocessedStyles, content) ? preprocessedStyles[content] : content,
+    // Plain-CSS blocks only, as they were preprocessed: a `lang="scss"` body may read the same.
+    preprocessStyle: async (content, attrs) => ({
+      code:
+        (attrs.lang ?? "css").toLowerCase() === "css" && Object.hasOwn(preprocessedStyles, content)
+          ? preprocessedStyles[content]
+          : content,
     }),
   };
 }

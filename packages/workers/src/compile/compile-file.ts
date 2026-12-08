@@ -15,7 +15,6 @@ import { collectImports, resolveSpecifier } from "../rewrite-imports.ts";
 import { extractImportMetaGlobs } from "./import-meta-glob.ts";
 import { stripTypes, TranspileError } from "../transpile.ts";
 import { COMPILED, type ModuleKind } from "./module-kind.ts";
-import { resolveInFiles } from "./resolve-in-files.ts";
 import { MARKDOWN_SPECIFIER } from "../host-aliases.ts";
 import { UnsupportedFileError, type SourceModule } from "./source-module.ts";
 import type { AstroStyles, MdxCompiler, StyleBlock } from "./types.ts";
@@ -65,7 +64,7 @@ export async function compileCached(
     held.compressHTML === compressHTML &&
     held.trailingSlash === trailingSlash &&
     held.mdx === mdxIdentity &&
-    Object.entries(held.styleImports).every(([file, text]) => files.get(file) === text)
+    Object.entries(held.styleImports).every(([file, text]) => (files.get(file) ?? null) === text)
   ) {
     return held;
   }
@@ -183,16 +182,16 @@ async function compileFile(
  * Each plain-CSS `<style>` body with its `@import`s of project files inlined, as Astro's
  * `preprocessStyle` does through Vite, so the compiler scopes the imported rules too.
  * A relative specifier, or a bare one naming a file next to the importer as Vite tries
- * first; anything else stays as written.
+ * first; anything else stays as written. Every file looked for is recorded, found or not.
  */
 async function preprocessStyles(
   source: string,
   compilePath: string,
   compiler: AstroCompiler,
   files: ProjectFiles,
-): Promise<{ preprocessed: PreprocessedStyles; imports: Record<string, string> }> {
+): Promise<{ preprocessed: PreprocessedStyles; imports: Record<string, string | null> }> {
   const preprocessed: Record<string, string> = {};
-  const imports: Record<string, string> = {};
+  const imports: Record<string, string | null> = {};
   if (!source.includes("@import")) return { preprocessed, imports };
   const bodies: string[] = [];
   const visit = (node: Node): void => {
@@ -205,14 +204,21 @@ async function preprocessStyles(
   };
   visit((await compiler.parse(source)).ast);
   const host = {
-    resolve: async (specifier: string, importer: string) =>
-      specifier.startsWith("/")
-        ? null
-        : resolveInFiles(resolveSpecifier(importer, specifier.startsWith(".") ? specifier : `./${specifier}`), files),
+    // The file next to the importer, or that name plus `.css`, as Vite's CSS resolver tries first.
+    resolve: async (specifier: string, importer: string) => {
+      if (specifier.startsWith("/")) return null;
+      const local = resolveSpecifier(importer, specifier.startsWith(".") ? specifier : `./${specifier}`);
+      const candidates = local.endsWith(".css") ? [local] : [local, `${local}.css`];
+      const found = candidates.find((candidate) => files.has(candidate));
+      if (found !== undefined) return found;
+      // Recorded absent: the entry is stale once one appears.
+      for (const candidate of candidates) imports[candidate] = null;
+      return null;
+    },
     read: async (file: string) => {
-      const text = files.get(file);
-      if (text !== undefined) imports[file] = text;
-      return text ?? null;
+      const text = files.get(file) ?? null;
+      imports[file] = text;
+      return text;
     },
   };
   for (const body of bodies) {

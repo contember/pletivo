@@ -94,8 +94,11 @@ export interface CompiledFile {
   mdx: string | undefined;
   /** An `.mdx` module's `client:component-path` values as spelled; linking rewrites them. */
   componentPaths: readonly string[];
-  /** The project files a `.astro` `<style>` `@import`s, by key, with the text inlined from each. */
-  styleImports: Readonly<Record<string, string>>;
+  /**
+   * The project files a `.astro` `<style>` `@import` looked for, by key: the text inlined from
+   * each, or `null` for one that was absent.
+   */
+  styleImports: Readonly<Record<string, string | null>>;
 }
 
 /**
@@ -148,7 +151,7 @@ function chargeOf(entry: CompiledFile): number {
     for (const block of entry.styles.blocks) charge += block.css.length;
   }
   for (const script of entry.scripts) charge += script?.length ?? 0;
-  for (const [file, text] of Object.entries(entry.styleImports)) charge += file.length + text.length;
+  for (const [file, text] of Object.entries(entry.styleImports)) charge += file.length + (text?.length ?? 0);
   return charge;
 }
 

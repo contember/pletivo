@@ -196,6 +196,30 @@ describe("a warm cache", () => {
     expect(stylesOf(warm, "src/pages/a.astro")?.blocks[0].css).toBe(".a:where(.astro-7hbabigb){color:blue}");
   });
 
+  test("recompiles a component once a stylesheet its <style> @imports appears", async () => {
+    const files = new Map([["src/pages/a.astro", `<p class="a">a</p>\n<style>@import "../styles/a.css";</style>\n`]]);
+    const cache = createCompileCache();
+    const options = { assets: ASSET_VIEW, srcDir: "src", compiler, cache, entries: ["src/pages/a.astro"] };
+
+    const before = await compileProject({ ...options, files });
+    expect(stylesOf(before, "src/pages/a.astro")?.blocks[0].css).toBe('@import"../styles/a.css";');
+
+    const added = new Map(files);
+    added.set("src/styles/a.css", ".a { color: red; }\n");
+    const after = await compileProject({ ...options, files: added });
+    expect(stylesOf(after, "src/pages/a.astro")?.blocks[0].css).toBe(".a:where(.astro-7hbabigb){color:red}");
+  });
+
+  test("resolves an extensionless <style> @import to the .css file, not a module", async () => {
+    const files = new Map([
+      ["src/pages/a.astro", `<p class="a">a</p>\n<style>@import "../styles/theme";</style>\n`],
+      ["src/styles/theme.ts", `export const theme = { color: "red" };\n`],
+      ["src/styles/theme.css", ".a { color: red; }\n"],
+    ]);
+    const compiled = await compileProject({ files, assets: ASSET_VIEW, srcDir: "src", compiler, entries: ["src/pages/a.astro"] });
+    expect(stylesOf(compiled, "src/pages/a.astro")?.blocks[0].css).toBe(".a:where(.astro-7hbabigb){color:red}");
+  });
+
   test("does not reuse the same text at a different path", async () => {
     // The compiler's scope hash is a function of the filename, so one entry serving two
     // paths would give both components one scope and leak their styles into each other.
