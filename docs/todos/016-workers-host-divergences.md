@@ -361,8 +361,16 @@ rule are shared through `@pletivo/core/css-asset-urls`. The target is read on ev
 render, so an edit names a new file. A missing target fails the page, as it fails the
 build. Not covered: a
 `url()` in a package sheet the artifact vendored (its target is not in the project), and
-a base path other than `/`. On both hosts a sheet under `srcDir` and an `.astro`
-`<style>` keep their relative `url()` and `@import` as written. A `url()` inside a comment
+a base path other than `/`. CSS the build emits unbundled (a sheet under `srcDir`, the
+Tailwind entry's closure, an `.astro` `<style>`) keeps its `@import`s, but both hosts
+rewrite its relative `url()`s the same way, as Vite does: it lands in a page or under
+`/assets/`, never beside its source. There a target that names no file, or whose `%`
+escapes do not decode, stays as written, as Vite leaves it; it does not fail. An `@import
+url(…)` is never an asset. One spelling differs: in a sheet the Tailwind entry imports,
+an unresolved target is rebased onto the entry by `@tailwindcss/node` in the build and
+kept as written here; and a package sheet in that closure, or a package `.astro`
+component's `<style>`, keeps its relative `url()`s here, while the build rewrites them.
+Not rewritten on either host yet: SCSS output and CSS Modules. A `url()` inside a comment
 or a string is left alone, as Bun leaves it. A small `.xml`, `.json`, `.js`, `.html` or
 `.md` target fails `Bun.build` ("Cannot import a … file into a CSS file"), but is inlined
 here as an `application/octet-stream` `data:` URI.
@@ -376,10 +384,10 @@ implementation outside this repository has to add both methods. A record is a li
 to 8 path and md5 pairs per URL, merged by the store, because files with the same name and
 bytes at different paths share one URL.
 
-Known Bun-host bug, not fixed here: `css-assets.ts` caches the inline decision per file, so
-`url(a.svg)` followed by `url(a.svg#i)` inlines both and loses the fragment; and a target
-below the limit is left for Bun to resolve undecoded, so `url("./a%20b.png")` does not find
-`a b.png`. The Workers host decides per reference and decodes, so it diverges there.
+Both hosts decide inlining per reference: `url(a.svg)` below the limit is inlined while
+`url(a.svg#i)` to the same file is written as a file and keeps its fragment. Known Bun-host
+bug, not fixed here: a target below the limit is left for Bun to resolve undecoded, so
+`url("./a%20b.png")` does not find `a b.png`. The Workers host decodes, so it diverges there.
 
 **What the fork cost, and what replaced it.** `fixture-tailwind` used to be the
 only assertion anywhere that this host's JS candidate scanner plus Tailwind over a
@@ -419,9 +427,10 @@ and reverse it in the fallback that prepends. It also fixes an old asymmetry —
 `<link>` had no fallback at all, so a page with no `</head>` used to get its scoped
 rules and no stylesheet; both now follow the same head → body → prepend ladder.
 
-A `.md` page no longer compiles the project at all. `compileProject` used to run
-there for nothing but the shared stylesheet, and a markdown page has no JavaScript
-graph, so **the wasm compiler is out of every markdown render**.
+A `.md` page compiles as a module, as an `.astro` page does (PR #94): `compileProject`
+walks from the page to its `layout:` and what that imports, and the page renders in the
+isolate. The walk compiles only what the page reaches, so the wasm compiler runs for a
+markdown page only when its layout or something under it is an `.astro` file.
 
 **The hash is gone with the file, and the reason it was not a divergence is worth
 keeping.** It looked like one: `js-imported-css.ts:147` names the bundle with

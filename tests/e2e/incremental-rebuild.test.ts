@@ -186,6 +186,47 @@ describe("e2e incremental rebuild", () => {
 		expect(await linkedCss(html)).not.toContain(".hero-v1");
 	});
 
+	// The component's `<style>` lands in the page with the target's hashed URL, so the target is a dep of the page.
+	it("re-renders a page when a file its component's <style> names through url() changes", async () => {
+		const big = (fill: string) => `<svg xmlns="http://www.w3.org/2000/svg"><!-- ${fill.repeat(5000)} --></svg>\n`;
+		await write("src/components/bg.svg", big("a"));
+		await write("src/components/Banner.astro", `<div class="banner">b</div>\n<style>.banner { background: url(./bg.svg); }</style>\n`);
+		await write(
+			"src/pages/banner.astro",
+			`---\nimport Banner from "../components/Banner.astro";\n---\n<html><head><title>Banner</title></head><body><Banner /></body></html>\n`,
+		);
+		expect(runBuild().status).toBe(0);
+		const before = await fs.readFile(path.join(projectRoot, "dist", "banner", "index.html"), "utf8");
+
+		await write("src/components/bg.svg", big("b"));
+		const second = runBuild();
+		expect(second.status).toBe(0);
+		expect(second.stdout).toMatch(/1 rendered \+ 2 cached/);
+
+		const html = await fs.readFile(path.join(projectRoot, "dist", "banner", "index.html"), "utf8");
+		const url = html.match(/url\("?(\/assets\/bg\.[0-9a-f]{8}\.svg)"?\)/)?.[1];
+		expect(url).toBeDefined();
+		expect(before).not.toContain(url!);
+		expect(await fs.readFile(path.join(projectRoot, "dist", url!), "utf8")).toBe(big("b"));
+	});
+
+	it("keeps a page whose <style> names a missing url() target cached, and re-renders it once the file appears", async () => {
+		await write("src/components/Later.astro", `<div class="later">l</div>\n<style>.later { background: url(./later.svg); }</style>\n`);
+		await write(
+			"src/pages/later.astro",
+			`---\nimport Later from "../components/Later.astro";\n---\n<html><head><title>Later</title></head><body><Later /></body></html>\n`,
+		);
+		expect(runBuild().status).toBe(0);
+		expect(runBuild().stdout).toMatch(/0 rendered \+ 3 cached/);
+
+		await write("src/components/later.svg", `<svg xmlns="http://www.w3.org/2000/svg"><!-- ${"x".repeat(5000)} --></svg>\n`);
+		const third = runBuild();
+		expect(third.status).toBe(0);
+		expect(third.stdout).toMatch(/1 rendered \+ 2 cached/);
+		const html = await fs.readFile(path.join(projectRoot, "dist", "later", "index.html"), "utf8");
+		expect(html).toMatch(/url\("?\/assets\/later\.[0-9a-f]{8}\.svg"?\)/);
+	});
+
 	it("--clean wipes the cache and forces every page to re-render", async () => {
 		expect(runBuild().status).toBe(0);
 		expect(runBuild().stdout).toMatch(/2 cached/);

@@ -233,6 +233,7 @@ describe("Artifact V2 compiler consumer", () => {
       graph: compiled.styleGraph,
       html: "",
       renderedModules: new Set([secondId]),
+      rewriteUrls: (_moduleId, css) => css,
     })).toContain(".shared");
   });
 

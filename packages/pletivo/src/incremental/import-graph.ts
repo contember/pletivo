@@ -1,6 +1,7 @@
 import path from "node:path";
 import fs from "node:fs/promises";
 import { transform as astroTransform } from "@astrojs/compiler";
+import { relativeCssAssetRefs, splitCssAssetRef } from "@pletivo/core/css-asset-urls";
 import { offeredSuffix, type FrameworkCompiler } from "@pletivo/core/framework-compile/types";
 import { compileMdModule } from "../md-plugin";
 
@@ -48,7 +49,7 @@ export function configureImportGraphCompilers(compilers: readonly FrameworkCompi
 	frameworkCompilers = compilers;
 }
 
-const WALKABLE_SOURCE_EXTS = new Set([".md", ".mdx", ".astro", ".tsx", ".ts", ".jsx", ".js", ".mjs", ".cjs"]);
+const WALKABLE_SOURCE_EXTS = new Set([".md", ".mdx", ".astro", ".tsx", ".ts", ".mts", ".cts", ".jsx", ".js", ".mjs", ".cjs"]);
 
 /**
  * True for file extensions whose contents can pull in further static
@@ -99,6 +100,10 @@ async function importsForFile(file: string): Promise<Set<string>> {
 }
 
 async function scanImportsOf(file: string): Promise<Set<string>> {
+	// An image, a font, a stylesheet: no module imports to scan, and not worth reading.
+	if (!isWalkableSourceFile(file) && offeredSuffix(file, frameworkCompilers.flatMap((compiler) => compiler.extensions)) === null) {
+		return new Set();
+	}
 	let source: string;
 	try {
 		source = await fs.readFile(file, "utf8");
@@ -109,6 +114,8 @@ async function scanImportsOf(file: string): Promise<Set<string>> {
 	const ext = path.extname(file).toLowerCase();
 	let scanSource = source;
 	let scanExt = ext;
+	/** Files the module's own CSS names through `url()`: an `.astro` `<style>` lands in the cached page. */
+	let cssAssets: string[] = [];
 
 	if (ext === ".astro") {
 		try {
@@ -123,6 +130,7 @@ async function scanImportsOf(file: string): Promise<Set<string>> {
 					: `import ${JSON.stringify(script.src)};`
 			);
 			scanSource = [result.code, ...scriptSources].join("\n");
+			cssAssets = result.css.flatMap((css) => cssAssetFiles(css, file));
 		} catch {
 			// If the compiler can't parse the file (mid-edit, syntax
 			// error, etc.) we drop dep tracking for it — the cache
@@ -156,10 +164,9 @@ async function scanImportsOf(file: string): Promise<Set<string>> {
 			// Mid-edit or invalid: as with `.astro`, the cache skips on the next valid build.
 			return new Set();
 		}
-		if (compiled) {
-			scanSource = compiled.code;
-			scanExt = `.${compiled.loader}`;
-		}
+		if (!compiled) return new Set();
+		scanSource = compiled.code;
+		scanExt = `.${compiled.loader}`;
 	}
 
 	let raw: { path: string; kind?: string }[];
@@ -170,11 +177,28 @@ async function scanImportsOf(file: string): Promise<Set<string>> {
 	}
 
 	const out = new Set<string>();
+	// Missing ones too: their fingerprint changes when the file appears, and the page must render it.
+	for (const asset of cssAssets) {
+		if (!(await isDirectory(asset))) out.add(asset);
+	}
 	for (const { path: spec } of raw) {
-		const resolved = await resolveSpecifier(spec, file);
-		if (resolved) out.add(resolved);
+		for (const resolved of await resolveSpecifier(spec, file)) out.add(resolved);
 	}
 	return out;
+}
+
+/** The project files a stylesheet's relative `url()`s name, resolved against `file`. */
+function cssAssetFiles(css: string, file: string): string[] {
+	const files: string[] = [];
+	for (const raw of relativeCssAssetRefs(css)) {
+		try {
+			const resolved = path.resolve(path.dirname(file), splitCssAssetRef(raw).file);
+			if (!resolved.includes("/node_modules/") && (!projectRoot || resolved.startsWith(projectRoot))) files.push(resolved);
+		} catch {
+			// A `%` escape that does not decode names no file; the rewrite leaves it as written too.
+		}
+	}
+	return files;
 }
 
 /** The server module a framework compiler makes of `file`, or null when none is offered it. */
@@ -201,11 +225,15 @@ function stripMdxFrontmatter(source: string): string {
 	return m ? m[2] : source;
 }
 
-async function resolveSpecifier(specifier: string, importer: string): Promise<string | null> {
+/**
+ * The project files `specifier` makes a dependency of `importer`: the module it names and, when
+ * a directory's package.json chose it, that package.json, whose edit can change the choice.
+ */
+async function resolveSpecifier(specifier: string, importer: string): Promise<string[]> {
 	const clean = stripQuery(specifier);
-	if (!clean) return null;
+	if (!clean) return [];
 	// node:/bun: builtins, virtual modules (`astro:content`), etc.
-	if (isVirtualOrBuiltin(clean)) return null;
+	if (isVirtualOrBuiltin(clean)) return [];
 
 	const importerDir = path.dirname(importer);
 	let candidate = clean;
@@ -215,24 +243,68 @@ async function resolveSpecifier(specifier: string, importer: string): Promise<st
 		try {
 			candidate = Bun.resolveSync(clean, importerDir);
 		} catch {
-			return null;
+			return [];
 		}
 	}
 
-	if (!path.isAbsolute(candidate)) return null;
-	if (candidate.includes("/node_modules/")) return null;
-	if (projectRoot && !candidate.startsWith(projectRoot)) return null;
+	if (!path.isAbsolute(candidate)) return [];
+	const resolved = await resolveFile(candidate, true);
+	return resolved.filter((file) => !file.includes("/node_modules/") && (!projectRoot || file.startsWith(projectRoot)));
+}
 
-	// Like Bun: the file, then extensions, then a directory index
-	// (`./blocks` → `blocks.ts` beside `blocks/`).
-	if (await isFile(candidate)) return candidate;
-	for (const ext of [".ts", ".tsx", ".js", ".jsx", ".astro", ".mjs", ".cjs", ".css", ".scss", ".sass"]) {
-		if (await isFile(candidate + ext)) return candidate + ext;
+/** Bun's extensions in Bun's order, then the ones only pletivo's loaders resolve. */
+const RESOLVE_EXTENSIONS = [".tsx", ".jsx", ".mts", ".ts", ".mjs", ".js", ".cts", ".cjs", ".json", ".astro", ".css", ".scss", ".sass"];
+
+/** The TypeScript sources Bun tries for a missing `.js`-family file, in its order: `./util.js` → `util.ts`. */
+const TS_TWINS: Readonly<Record<string, readonly string[]>> = {
+	".js": [".ts", ".tsx", ".mts"],
+	".jsx": [".ts", ".tsx", ".mts"],
+	".mjs": [".mts"],
+	".cjs": [".cts"],
+};
+
+/**
+ * The file an absolute candidate names, as Bun resolves it: the file, then extensions, then a
+ * directory's package.json `main`, then its index (`./blocks` → `blocks.ts` beside `blocks/`).
+ * Paths stay as spelled: a symlink is not resolved, so one into the project stays in it.
+ */
+async function resolveFile(candidate: string, followMain: boolean): Promise<string[]> {
+	if (await isFile(candidate)) return [candidate];
+	for (const ext of RESOLVE_EXTENSIONS) {
+		if (await isFile(candidate + ext)) return [candidate + ext];
 	}
-	for (const ext of ["/index.ts", "/index.tsx", "/index.js", "/index.jsx", "/index.css", "/index.scss", "/index.sass"]) {
-		if (await isFile(candidate + ext)) return candidate + ext;
+	const spelled = path.extname(candidate);
+	for (const twin of TS_TWINS[spelled] ?? []) {
+		const source = candidate.slice(0, -spelled.length) + twin;
+		if (await isFile(source)) return [source];
 	}
-	return null;
+	const manifest = path.join(candidate, "package.json");
+	const hasManifest = await isFile(manifest);
+	const main = followMain && hasManifest ? await packageMain(manifest) : null;
+	let found = main === null ? [] : await resolveFile(path.resolve(candidate, main), false);
+	for (const ext of RESOLVE_EXTENSIONS) {
+		if (found.length > 0) break;
+		if (await isFile(path.join(candidate, `index${ext}`))) found = [path.join(candidate, `index${ext}`)];
+	}
+	return found.length > 0 && hasManifest ? [...found, manifest] : found;
+}
+
+/** A package.json's string `main`, or null without one or when it does not parse. */
+async function packageMain(manifest: string): Promise<string | null> {
+	try {
+		const main: unknown = Reflect.get(JSON.parse(await fs.readFile(manifest, "utf8")), "main");
+		return typeof main === "string" && main !== "" ? main : null;
+	} catch {
+		return null;
+	}
+}
+
+async function isDirectory(p: string): Promise<boolean> {
+	try {
+		return (await fs.stat(p)).isDirectory();
+	} catch {
+		return false;
+	}
 }
 
 async function isFile(p: string): Promise<boolean> {

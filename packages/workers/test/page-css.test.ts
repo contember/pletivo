@@ -73,6 +73,7 @@ describe("pageCss", () => {
       graph: styleGraph,
       html: '<div class="astro-aaa astro-ddd">x</div>',
       renderedModules: new Set([PAGE, LAYOUT, HEADER]),
+      rewriteUrls: (_moduleId, css) => css,
     })).toBe("H{}\nL{}\nP{}");
   });
 
@@ -82,6 +83,7 @@ describe("pageCss", () => {
       graph: styleGraph,
       html: '<div class="astro-ddd">x</div>',
       renderedModules: new Set([PAGE, HEADER, "project:Unused.astro"]),
+      rewriteUrls: (_moduleId, css) => css,
     })).toBe("H{}\nP{}");
   });
 });
@@ -93,6 +95,7 @@ describe("pageCss under the attribute strategy", () => {
       graph: styleGraph,
       html: '<div data-astro-cid-aaa>x</div><p data-astro-cid-ddd>y</p>',
       renderedModules: new Set([PAGE, LAYOUT]),
+      rewriteUrls: (_moduleId, css) => css,
     })).toBe("L{}\nP{}");
   });
 });

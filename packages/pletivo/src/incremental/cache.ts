@@ -532,7 +532,8 @@ export async function canReuseFingerprint(filePath: string, prev: DepFingerprint
     const s = await fs.stat(filePath);
     stat = { mtimeMs: s.mtimeMs, size: s.size, isDirectory: s.isDirectory() };
   } catch {
-    return false;
+    // Still missing: a dep recorded as absent (a `url()` target not created yet) has not changed.
+    return prev.hash === "__missing__";
   }
   if (stat.isDirectory) {
     const listing = await collectDirListing(filePath);

@@ -32,6 +32,7 @@ import type { AstroConfig } from "@pletivo/core/astro-host/types";
 import { envModuleSource, parseEnvConfig, type EnvField } from "./astro-env";
 import { substituteImportMetaEnv } from "./import-meta-env";
 import { collectCssSideEffectImports } from "./js-imported-css";
+import { rewriteSourceCssAssetUrls } from "./css-assets";
 import { assertRenderableImports } from "./framework-components";
 import { materializeViteVirtualImports } from "./astro-host/vite-plugins";
 import { setScriptUrlResolver } from "@pletivo/runtime/script-registry";
@@ -83,9 +84,26 @@ export interface AstroStyleBlock {
 }
 interface AstroCssEntry {
   scope: string; // e.g. "jn3ixs4m" → `data-astro-cid-jn3ixs4m` or class "astro-jn3ixs4m"
+  /** The component's absolute path, which its blocks' relative `url()`s resolve against. */
+  file: string;
   blocks: AstroStyleBlock[];
 }
 const astroCssMap = new Map<string, AstroCssEntry>();
+/**
+ * A block's CSS with its relative `url()`s rewritten: it lands in the page, not beside the component.
+ * Done when a page first takes the block, not at compile: a build sets up its asset output only after
+ * config and content may already have compiled components.
+ */
+const rewrittenAstroCss = new WeakMap<AstroStyleBlock, Promise<string>>();
+
+function astroBlockCss(entry: AstroCssEntry, block: AstroStyleBlock): Promise<string> {
+  let css = rewrittenAstroCss.get(block);
+  if (css === undefined) {
+    css = rewriteSourceCssAssetUrls(entry.file, block.css);
+    rewrittenAstroCss.set(block, css);
+  }
+  return css;
+}
 
 /**
  * Hoisted scripts collected from `<script>` tags (non-inline) in `.astro`
@@ -280,9 +298,9 @@ export async function getAstroCssForPage(opts: {
     const scoped = astroScopes.has(entry.scope);
     const rendered = renderedModules.has(moduleId);
     if (!scoped && !rendered) continue;
-    const css = entry.blocks
-      .filter((block) => (block.global ? rendered : scoped))
-      .map((block) => block.css);
+    const css = await Promise.all(
+      entry.blocks.filter((block) => (block.global ? rendered : scoped)).map((block) => astroBlockCss(entry, block)),
+    );
     if (css.length > 0) contributions.set(moduleId, css);
   }
   if (contributions.size === 0) return "";
@@ -480,7 +498,7 @@ export async function registerAstroPlugin(): Promise<void> {
           const scope = (result as unknown as { scope?: string }).scope ?? "";
           const { blocks } = await classifyCompilerCss(result.css, source);
           if (blocks.length > 0) {
-            astroCssMap.set(rel, { scope, blocks });
+            astroCssMap.set(rel, { scope, file: cleanPath, blocks });
           }
         }
 

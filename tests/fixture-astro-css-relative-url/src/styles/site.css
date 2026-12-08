@@ -1,0 +1,4 @@
+/* Relative to this file, not to the page: the page is two levels deeper. */
+.big { background: url(./img/big.svg); }
+.small { background: url(./img/small.svg); }
+.missing { background: url(./img/missing.png); }

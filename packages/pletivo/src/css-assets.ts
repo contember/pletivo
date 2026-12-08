@@ -1,14 +1,17 @@
 import path from "path";
 import fs from "fs/promises";
 import type { BunPlugin } from "bun";
-import { DEFAULT_ASSETS_INLINE_LIMIT, type AssetsInlineLimit } from "@pletivo/core/assets-inline";
+import { DEFAULT_ASSETS_INLINE_LIMIT, shouldInlineAsset, type AssetsInlineLimit } from "@pletivo/core/assets-inline";
 import {
+  cssAssetDataUri,
   cssAssetFileName,
-  inlinesCssAsset,
+  needsCssAssetFile,
   relativeCssAssetRefs,
   replaceCssAssetUrls,
   splitCssAssetRef,
+  type CssAssetRef,
 } from "@pletivo/core/css-asset-urls";
+import { devAssetUrl } from "./url-asset";
 
 /**
  * Assets referenced from CSS with `url()` — fonts, background images.
@@ -48,8 +51,14 @@ interface EmittedAsset {
 }
 
 let options: CssAssetOptions | null = null;
-/** Absolute source path → emitted asset, so one font is written once. */
-const emitted = new Map<string, EmittedAsset | null>();
+/** Set by the dev server only, so a build never writes a `/@asset/` URL, whatever compiles before it configures. */
+let devSourceAssets = false;
+/**
+ * Absolute source path → whether it is below the inline limit and the file written for it, so one
+ * font is written once; `null` when it cannot be read. The inline decision is per reference: a
+ * `#fragment` one needs the file even when a plain one to the same target is inlined.
+ */
+const sources = new Map<string, { inline: boolean; asset: EmittedAsset | null } | null>();
 
 /**
  * Enable extraction and point it at a directory. Left unconfigured (dev,
@@ -58,14 +67,19 @@ const emitted = new Map<string, EmittedAsset | null>();
  */
 export function configureCssAssets(next: CssAssetOptions | null): void {
   options = next;
-  emitted.clear();
+  sources.clear();
+}
+
+/** Dev: a relative `url()` in unbundled CSS names the file through `/@asset/`. */
+export function serveSourceCssAssetsInDev(): void {
+  devSourceAssets = true;
 }
 
 /** Files written this build, for the build summary. */
 export function emittedCssAssets(): EmittedAsset[] {
   const out: EmittedAsset[] = [];
-  for (const asset of emitted.values()) {
-    if (asset) out.push(asset);
+  for (const source of sources.values()) {
+    if (source?.asset) out.push(source.asset);
   }
   return out;
 }
@@ -131,24 +145,77 @@ async function emitCssAsset(
   active: CssAssetOptions,
 ): Promise<string | null> {
   const parsed = splitCssAssetRef(ref);
-  const file = path.resolve(path.dirname(cssFile), parsed.file);
+  const resolved = await resolveCssAsset(path.resolve(path.dirname(cssFile), parsed.file), parsed, active);
+  return resolved.type === "file" ? resolved.url + parsed.suffix : null;
+}
 
-  const cached = emitted.get(file);
-  if (cached !== undefined) return cached && cached.url + parsed.suffix;
+type ResolvedCssAsset = { type: "missing" } | { type: "inline" } | { type: "file"; url: string };
 
-  let bytes: Buffer;
-  try {
-    bytes = await fs.readFile(file);
-  } catch {
-    emitted.set(file, null);
-    return null;
+/** How one reference to `file` ships: inline below the limit, else the file written once per build. */
+async function resolveCssAsset(file: string, ref: CssAssetRef, active: CssAssetOptions): Promise<ResolvedCssAsset> {
+  let source = sources.get(file);
+  if (source === undefined) {
+    let bytes: Buffer;
+    try {
+      bytes = await fs.readFile(file);
+    } catch {
+      sources.set(file, null);
+      return { type: "missing" };
+    }
+    const inline = shouldInlineAsset(bytes, file, active.inlineLimit ?? DEFAULT_ASSETS_INLINE_LIMIT);
+    source = { inline, asset: null };
+    sources.set(file, source);
+    if (inline && !needsCssAssetFile(ref)) return { type: "inline" };
+    source.asset = await writeCssAsset(file, bytes, active);
   }
+  if (source === null) return { type: "missing" };
+  if (source.inline && !needsCssAssetFile(ref)) return { type: "inline" };
+  source.asset ??= await writeCssAsset(file, await fs.readFile(file), active);
+  return { type: "file", url: source.asset.url };
+}
 
-  if (inlinesCssAsset(parsed, bytes, file, active.inlineLimit ?? DEFAULT_ASSETS_INLINE_LIMIT)) {
-    emitted.set(file, null);
-    return null;
+/**
+ * Relative `url()`s in CSS pletivo emits without bundling it (a source sheet under `srcDir`,
+ * Tailwind's output, an `.astro` `<style>`), which is not served from beside its source. As Vite
+ * rewrites them: in a build the file under `assets/`, or below the inline limit the `data:` URI
+ * Bun writes for a bundled sheet; in dev the file from `/@asset/`; before either is set up, not
+ * at all. A target that is not a file,
+ * or whose `%` escapes do not decode, is left as written, as Vite leaves it.
+ */
+export async function rewriteSourceCssAssetUrls(cssFile: string, css: string): Promise<string> {
+  const active = options;
+  if (!active && !devSourceAssets) return css;
+  const replacements = new Map<string, string>();
+  for (const raw of relativeCssAssetRefs(css)) {
+    let ref: CssAssetRef;
+    try {
+      ref = splitCssAssetRef(raw);
+    } catch {
+      continue;
+    }
+    const file = path.resolve(path.dirname(cssFile), ref.file);
+    const url = active ? await builtSourceCssAssetUrl(file, ref, active) : await devSourceCssAssetUrl(file, ref);
+    if (url !== null) replacements.set(raw, url);
   }
+  return replacements.size === 0 ? css : replaceCssAssetUrls(css, replacements);
+}
 
+async function builtSourceCssAssetUrl(file: string, ref: CssAssetRef, active: CssAssetOptions): Promise<string | null> {
+  const resolved = await resolveCssAsset(file, ref, active);
+  if (resolved.type === "missing") return null;
+  if (resolved.type === "file") return resolved.url + ref.suffix;
+  return cssAssetDataUri(file, await fs.readFile(file));
+}
+
+async function devSourceCssAssetUrl(file: string, ref: CssAssetRef): Promise<string | null> {
+  const stat = await fs.stat(file).catch(() => null);
+  if (!stat?.isFile()) return null;
+  // The query is the dev route's own; only a fragment carries over.
+  const fragment = ref.suffix.match(/#.*$/)?.[0] ?? "";
+  return devAssetUrl(file) + fragment;
+}
+
+async function writeCssAsset(file: string, bytes: Buffer, active: CssAssetOptions): Promise<EmittedAsset> {
   const hasher = new Bun.CryptoHasher("md5");
   hasher.update(bytes);
   const name = cssAssetFileName(file, hasher.digest("hex").slice(0, 8));
@@ -156,10 +223,5 @@ async function emitCssAsset(
   await fs.mkdir(active.outDir, { recursive: true });
   await fs.writeFile(path.join(active.outDir, name), bytes);
 
-  const asset: EmittedAsset = {
-    url: active.publicPath + name,
-    bytes: bytes.byteLength,
-  };
-  emitted.set(file, asset);
-  return asset.url + parsed.suffix;
+  return { url: active.publicPath + name, bytes: bytes.byteLength };
 }

@@ -9,6 +9,7 @@
  */
 
 import {
+  cssAssetDataUri,
   cssAssetFileName,
   inlinesCssAsset,
   relativeCssAssetRefs,
@@ -130,6 +131,13 @@ export class CssAssetNotFoundError extends Error {
 }
 
 /**
+ * What a target that names no file does: `"fail"` the page, as `Bun.build` fails on a sheet it
+ * bundles, or stay `"as-written"`, as Vite leaves it in CSS `pletivo build` emits unbundled (a
+ * sheet under `srcDir`, Tailwind's output, an `.astro` `<style>`).
+ */
+export type UnresolvedCssAsset = "fail" | "as-written";
+
+/**
  * `css` of the project file `stylesheet` with each relative `url()` rewritten. Every file
  * it now links to is added to `emitted`, keyed by its URL and path: two paths can share a URL.
  */
@@ -139,15 +147,25 @@ export function rewriteCssAssets(
   read: ReadProjectBytes,
   emitted: Map<string, CssAssetLink>,
   inlineLimit: number,
+  unresolved: UnresolvedCssAsset,
 ): string {
   const urls = new Map<string, string>();
   for (const specifier of relativeCssAssetRefs(css)) {
-    const ref = splitRef(stylesheet, specifier);
+    let ref: CssAssetRef;
+    try {
+      ref = splitRef(stylesheet, specifier);
+    } catch (error) {
+      if (unresolved === "as-written") continue;
+      throw error;
+    }
     const path = resolveFrom(stylesheet, ref.file);
     const bytes = path === null ? undefined : read(path);
-    if (path === null || bytes === undefined) throw new CssAssetNotFoundError(stylesheet, specifier);
+    if (path === null || bytes === undefined) {
+      if (unresolved === "as-written") continue;
+      throw new CssAssetNotFoundError(stylesheet, specifier);
+    }
     if (inlinesCssAsset(ref, bytes, path, inlineLimit)) {
-      urls.set(specifier, `data:${dataUriType(path)};base64,${base64(bytes)}`);
+      urls.set(specifier, cssAssetDataUri(path, bytes));
       continue;
     }
     const md5 = md5Hex(bytes);
@@ -176,72 +194,4 @@ function resolveFrom(stylesheet: string, file: string): string | null {
     else if (segments.pop() === undefined) return null;
   }
   return segments.join("/");
-}
-
-/**
- * The media type Bun 1.4 writes into a `data:` URI it inlines for the listed extensions,
- * matched case-insensitively; others get application/octet-stream.
- * `test/css-data-uri-types.test.ts` checks every entry against `Bun.build`.
- */
-export const DATA_URI_TYPES: Readonly<Record<string, string>> = {
-  ".svg": "image/svg+xml",
-  ".svgz": "image/svg+xml",
-  ".png": "image/png",
-  ".apng": "image/apng",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".jpe": "image/jpeg",
-  ".gif": "image/gif",
-  ".webp": "image/webp",
-  ".avif": "image/avif",
-  ".ico": "image/x-icon",
-  ".bmp": "image/x-ms-bmp",
-  ".tiff": "image/tiff",
-  ".tif": "image/tiff",
-  ".heic": "image/heic",
-  ".heif": "image/heif",
-  ".jp2": "image/jp2",
-  ".woff": "font/woff",
-  ".woff2": "font/woff2",
-  ".ttf": "font/ttf",
-  ".otf": "font/otf",
-  ".ttc": "font/collection",
-  ".eot": "application/vnd.ms-fontobject",
-  ".mp4": "video/mp4",
-  ".m4v": "video/x-m4v",
-  ".webm": "video/webm",
-  ".mov": "video/quicktime",
-  ".ogv": "video/ogg",
-  ".mp3": "audio/mpeg",
-  ".wav": "audio/x-wav",
-  ".ogg": "audio/ogg",
-  ".oga": "audio/ogg",
-  ".opus": "audio/ogg",
-  ".m4a": "audio/x-m4a",
-  ".aac": "audio/x-aac",
-  ".flac": "audio/x-flac",
-  ".weba": "audio/webm",
-  ".mid": "audio/midi",
-  ".midi": "audio/midi",
-  ".pdf": "application/pdf",
-  ".txt": "text/plain",
-  ".csv": "text/csv",
-  ".wasm": "application/wasm",
-  ".zip": "application/zip",
-};
-
-function dataUriType(path: string): string {
-  const slash = path.lastIndexOf("/");
-  const dot = path.lastIndexOf(".");
-  const extension = dot > slash ? path.slice(dot).toLowerCase() : "";
-  return DATA_URI_TYPES[extension] ?? "application/octet-stream";
-}
-
-function base64(bytes: Uint8Array): string {
-  let binary = "";
-  // Chunked: spreading a whole file into one call overflows the argument limit.
-  for (let at = 0; at < bytes.length; at += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
-  }
-  return btoa(binary);
 }

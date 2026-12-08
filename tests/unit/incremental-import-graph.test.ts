@@ -67,11 +67,80 @@ describe("collectStaticDeps", () => {
 		expect([...deps].sort()).toEqual([entry, index].sort());
 	});
 
+	it("resolves a .js specifier to its TypeScript source, and .mjs to .mts, as Bun does", async () => {
+		const util = await write("util.ts", `import "./helper.mjs"; export const u = 1;`);
+		const helper = await write("helper.mts", `export const h = 1;`);
+		const entry = await write("page.ts", `import { u } from "./util.js"; export const x = u;`);
+		const deps = await collectStaticDeps(entry);
+		expect([...deps].sort()).toEqual([entry, util, helper].sort());
+	});
+
+	it("resolves a .js specifier to a .mts source when no .ts or .tsx is there", async () => {
+		const util = await write("util.mts", `export const u = 1;`);
+		const entry = await write("page.ts", `import { u } from "./util.js"; export const x = u;`);
+		expect([...(await collectStaticDeps(entry))].sort()).toEqual([entry, util].sort());
+	});
+
+	it("takes .tsx before .ts for an extensionless import, in Bun's order", async () => {
+		await write("Card.ts", `export const c = 1;`);
+		const tsx = await write("Card.tsx", `export const c = 2;`);
+		const entry = await write("page.ts", `import { c } from "./Card"; export const x = c;`);
+		const deps = await collectStaticDeps(entry);
+		expect([...deps].sort()).toEqual([entry, tsx].sort());
+	});
+
+	it("resolves an extensionless import to a .json file, as Bun does", async () => {
+		const data = await write("data.json", `{"title":"x"}`);
+		const entry = await write("page.ts", `import data from "./data"; export const x = data;`);
+		const deps = await collectStaticDeps(entry);
+		expect([...deps].sort()).toEqual([entry, data].sort());
+	});
+
+	it("resolves a directory through its package.json main, which is a dep too", async () => {
+		const manifest = await write("lib/package.json", `{"main":"src/main"}`);
+		const main = await write("lib/src/main.js", `export const m = 1;`);
+		const entry = await write("page.ts", `import { m } from "./lib"; export const x = m;`);
+		const deps = await collectStaticDeps(entry);
+		expect([...deps].sort()).toEqual([entry, main, manifest].sort());
+	});
+
+	it("keeps an extensionless import through a symlink to outside the project at its path inside", async () => {
+		const outside = await fs.mkdtemp(path.join(os.tmpdir(), "pletivo-out-"));
+		try {
+			await fs.writeFile(path.join(outside, "util.ts"), `export const u = 1;`);
+			await fs.mkdir(path.join(tmp, "src"), { recursive: true });
+			await fs.symlink(outside, path.join(tmp, "src/shared"));
+			const entry = await write("src/page.ts", `import { u } from "./shared/util"; export const x = u;`);
+			const deps = await collectStaticDeps(entry);
+			expect([...deps].sort()).toEqual([entry, path.join(tmp, "src/shared/util.ts")].sort());
+		} finally {
+			await fs.rm(outside, { recursive: true, force: true });
+		}
+	});
+
+	it("resolves a directory to index.mjs or index.cjs", async () => {
+		const esm = await write("esm/index.mjs", `export const e = 1;`);
+		const cjs = await write("cjs/index.cjs", `module.exports = 1;`);
+		const entry = await write("page.ts", `import { e } from "./esm"; import c from "./cjs"; export const x = [e, c];`);
+		const deps = await collectStaticDeps(entry);
+		expect([...deps].sort()).toEqual([entry, esm, cjs].sort());
+	});
+
 	it("walks .astro files (transformed via @astrojs/compiler)", async () => {
 		const dep = await write("Heading.astro", `<h1>hi</h1>`);
 		const entry = await write("Page.astro", `---\nimport Heading from "./Heading.astro";\n---\n<Heading />`);
 		const deps = await collectStaticDeps(entry);
 		expect(deps.has(dep)).toBe(true);
+	});
+
+	it("lists what an .astro <style> names through url(), a file not there yet included", async () => {
+		const bg = await write("img/bg.svg", `<svg/>`);
+		const entry = await write(
+			"Page.astro",
+			`<p class="a">a</p>\n<style>.a { background: url(./img/bg.svg); } .b { background: url(./img/later.svg#i); }</style>\n`,
+		);
+		const deps = await collectStaticDeps(entry);
+		expect([...deps].sort()).toEqual([entry, bg, path.join(tmp, "img/later.svg")].sort());
 	});
 
 	it("walks transitive imports across multiple hops", async () => {

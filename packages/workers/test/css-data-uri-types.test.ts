@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { DATA_URI_TYPES, rewriteCssAssets } from "../src/css-assets.ts";
+import { DATA_URI_TYPES } from "@pletivo/core/css-asset-urls";
+import { rewriteCssAssets } from "../src/css-assets.ts";
 
 /** Each `data:` URI in a stylesheet, in source order. */
 function dataUris(css: string): string[] {
@@ -28,7 +29,7 @@ test("inlines every small target as the data: URI Bun.build writes", async () =>
     const result = await Bun.build({ entrypoints: [path.join(dir, "entry.css")], target: "browser" });
     const built = result.outputs.find((output) => output.path.endsWith(".css"));
     if (!result.success || built === undefined) throw new Error(result.logs.map(String).join("\n"));
-    const workers = rewriteCssAssets("site/entry.css", css, (file) => files.get(file), new Map(), 4096);
+    const workers = rewriteCssAssets("site/entry.css", css, (file) => files.get(file), new Map(), 4096, "fail");
 
     const expected = dataUris(await built.text());
     expect(expected).toHaveLength(extensions.length);

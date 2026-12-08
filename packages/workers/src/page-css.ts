@@ -12,6 +12,8 @@ export interface PageCssOptions {
   graph: ResolvedStyleGraph;
   html: string;
   renderedModules: ReadonlySet<ModuleId>;
+  /** A contributing block's CSS with its relative `url()`s rewritten against the component's path. */
+  rewriteUrls: (moduleId: ModuleId, css: string) => string;
 }
 
 export function pageCss(options: PageCssOptions): string {
@@ -24,7 +26,7 @@ export function pageCss(options: PageCssOptions): string {
     if (!scoped && !rendered) continue;
     const css = styles.blocks
       .filter((block) => (block.global ? rendered : scoped))
-      .map((block) => block.css);
+      .map((block) => options.rewriteUrls(styles.moduleId, block.css));
     if (css.length > 0) contributions.set(styles.moduleId, css);
   }
   if (contributions.size === 0) return "";
