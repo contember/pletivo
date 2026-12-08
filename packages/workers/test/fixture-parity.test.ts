@@ -91,10 +91,12 @@ describe("byte parity with pletivo build", () => {
       // Pages inside a layout named relatively, from the project root and as a package (it
       // reaches the isolate only if prepare vendors it), with its scoped style and its
       // component's; an .astro page importing a non-route .md whose layout is another
-      // package component; and one page with no layout. An imported stylesheet and a
-      // hoisted script are delivered differently by design (docs/todos/016).
-      expect(output).toContain("5/5 byte-identical");
-      expect(output).toContain("= 5 enumerated path(s)");
+      // package component; a page that reaches such a .md only through import.meta.glob,
+      // so only prepare's glob edges vendor its layout; and one page with no layout. An
+      // imported stylesheet and a hoisted script are delivered differently by design
+      // (docs/todos/016).
+      expect(output).toContain("6/6 byte-identical");
+      expect(output).toContain("= 6 enumerated path(s)");
       expect(ok).toBe(true);
     },
     60_000,

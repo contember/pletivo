@@ -40,6 +40,8 @@ export interface ProjectImportSource {
   markdownLayout?: MarkdownLayoutImport;
   /** The JavaScript an `.mdx` file compiles to, whose imports are the file's. */
   compiled?: string;
+  /** What the file's `import.meta.glob` and `Astro.glob` calls import, as the hosts expand them. */
+  globSpecifiers?: readonly string[];
 }
 
 /** Every specifier a project source imports: an `.mdx` file's are its compiled code's. */
@@ -177,6 +179,10 @@ export async function prepareModuleGraph(
       project.compiled === undefined ? undefined : "js",
     );
     if (project.markdownLayout?.route === true) enqueueMarkdownLayout(project, project.markdownLayout);
+    // A globbed `.md` is imported, so its layout is too.
+    for (const specifier of project.globSpecifiers ?? []) {
+      queue.push({ importer: project.id, importerFile: project.file, resolveFrom: path.dirname(project.file), relativeViaVite: false, stylesheet: false, specifier });
+    }
   }
 
   for (const specifier of configImports) {

@@ -1,0 +1,5 @@
+---
+// No static import names the note: only the glob does, so only it brings the package layout.
+const cards = Object.values(import.meta.glob("../cards/*.md", { eager: true }));
+---
+<html><head><title>Cards</title></head><body>{cards.map(({ Content }) => <Content />)}</body></html>
