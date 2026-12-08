@@ -145,7 +145,25 @@ interface SlotsAccessor {
  * Normalize an `Astro.rewrite` payload to a path. Astro accepts a string, a
  * URL, or a Request; only the path (plus query) is meaningful to routing.
  */
-function rewriteTarget(payload: RewritePayload): string {
+/** `Astro.rewrite` (and middleware's `context.rewrite`) over the host's resolver. */
+export function pageRewrite(pageContext: PageContext): (payload: RewritePayload) => Promise<Response> {
+  return async (payload) => {
+    const target = rewriteTarget(payload);
+    if (!pageContext.rewrite) {
+      throw new Error(
+        `Astro.rewrite("${target}") is unavailable in this render context: ` +
+          `no route resolver was provided.`,
+      );
+    }
+    const out = await pageContext.rewrite(target);
+    if (!out) {
+      throw new Error(`Astro.rewrite("${target}") matched no route.`);
+    }
+    return out;
+  };
+}
+
+export function rewriteTarget(payload: RewritePayload): string {
   if (typeof payload === "string") return payload;
   const url = payload instanceof URL ? payload : new URL(payload.url);
   return url.pathname + url.search;
@@ -366,20 +384,7 @@ function makeResult(pageContext: PageContext = {}): AstroResult {
     headers.set("location", path);
     return new Response(null, { status, headers });
   };
-  const rewrite = async (payload: RewritePayload): Promise<Response> => {
-    const target = rewriteTarget(payload);
-    if (!normalizedPageContext.rewrite) {
-      throw new Error(
-        `Astro.rewrite("${target}") is unavailable in this render context: ` +
-          `no route resolver was provided.`,
-      );
-    }
-    const out = await normalizedPageContext.rewrite(target);
-    if (!out) {
-      throw new Error(`Astro.rewrite("${target}") matched no route.`);
-    }
-    return out;
-  };
+  const rewrite = pageRewrite(normalizedPageContext);
   return {
     pageContext: normalizedPageContext,
     createAstro(props, slots) {
