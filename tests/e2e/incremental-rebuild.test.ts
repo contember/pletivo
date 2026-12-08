@@ -244,6 +244,22 @@ describe("e2e incremental rebuild", () => {
 		expect(await fs.readFile(path.join(projectRoot, "dist", "tone", "index.html"), "utf8")).toMatch(/\.tone:where\(\.astro-\w+\)\{color:blue\}/);
 	});
 
+	it("re-renders a page once a stylesheet its <style> @imports appears", async () => {
+		await write("src/components/Soon.astro", `<p class="soon">s</p>\n<style>@import "../../styles/soon";</style>\n`);
+		await write(
+			"src/pages/soon.astro",
+			`---\nimport Soon from "../components/Soon.astro";\n---\n<html><head><title>Soon</title></head><body><Soon /></body></html>\n`,
+		);
+		expect(runBuild().status).toBe(0);
+		expect(runBuild().stdout).toMatch(/0 rendered \+ 3 cached/);
+
+		await write("styles/soon.css", `.soon { color: red; }\n`);
+		const third = runBuild();
+		expect(third.status).toBe(0);
+		expect(third.stdout).toMatch(/1 rendered \+ 2 cached/);
+		expect(await fs.readFile(path.join(projectRoot, "dist", "soon", "index.html"), "utf8")).toMatch(/\.soon:where\(\.astro-\w+\)\{color:red\}/);
+	});
+
 	it("--clean wipes the cache and forces every page to re-render", async () => {
 		expect(runBuild().status).toBe(0);
 		expect(runBuild().stdout).toMatch(/2 cached/);

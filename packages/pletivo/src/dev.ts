@@ -1424,9 +1424,10 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       // as a client module may import it; one only the server reads reloads too, still correct.
       const isClientCode = /\.(js|jsx|ts|tsx|mjs|cjs|mts|cts|svelte|vue)$/i.test(filename);
       const isData = /\.(json|jsonc|json5|yaml|yml|toml)$/i.test(filename);
-      // A sheet a component's `<style>` inlined is in the page HTML, which a CSS update leaves as it was.
+      // A sheet a component's `<style>` inlined is in the page HTML, which a CSS update leaves as it
+      // was; an HTML morph would keep the shared sheet's stale copy of it, so the page reloads.
       const inlinedInPage = isCss && isAstroStyleImport(path.join(srcDir, filename));
-      const hmrType = isCss && !inlinedInPage ? "css" : isScss || isClientCode || isData ? "reload" : "html";
+      const hmrType = isCss && !inlinedInPage ? "css" : isScss || isClientCode || isData || inlinedInPage ? "reload" : "html";
       const clients = sockets.size + sseClients.size + pollWaiters.size;
       console.log(`  ${config.srcDir}/${filename} changed → ${hmrType} update (${clients} clients)`);
 

@@ -93,7 +93,7 @@ const astroCssMap = new Map<string, AstroCssEntry>();
 /** The stylesheets each component's `<style>` blocks inlined, by module id: dev re-renders on their edit. */
 const astroStyleImports = new Map<string, readonly string[]>();
 
-/** Whether a component's `<style>` inlined `file`, so its edit changes page HTML, not only the shared sheet. */
+/** Whether a component's `<style>` inlined `file`, or looked for it, so its edit changes page HTML, not only the shared sheet. */
 export function isAstroStyleImport(file: string): boolean {
   for (const files of astroStyleImports.values()) if (files.includes(file)) return true;
   return false;

@@ -26,14 +26,14 @@ afterAll(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 
-test("dev re-renders the page when a sheet its <style> @imports changes", async () => {
+test("dev reloads the page when a sheet its <style> @imports changes, and serves the new rules", async () => {
   const before = await (await fetch(`${server!.url}/`)).text();
   expect(before).toMatch(/\.tone:where\(\.astro-\w+\)\s*\{\s*color:\s*red/);
 
   await fs.writeFile(path.join(root, "src/styles/tone.css"), ".tone { color: blue; }\n");
   const deadline = Date.now() + 10_000;
   while (!server!.output().includes("styles/tone.css changed") && Date.now() < deadline) await Bun.sleep(50);
-  expect(server!.output()).toContain("src/styles/tone.css changed → html update");
+  expect(server!.output()).toContain("src/styles/tone.css changed → reload update");
 
   const after = await (await fetch(`${server!.url}/`)).text();
   expect(after).toMatch(/\.tone:where\(\.astro-\w+\)\s*\{\s*color:\s*blue/);
