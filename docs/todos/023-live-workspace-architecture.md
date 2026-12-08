@@ -82,8 +82,9 @@ the render reaches. That is worth having on its own, and it is what `workspace-s
 tests. It also lets a lazy read notice a write made after the listing — §10.3.
 
 Invalidation is therefore the source comparison and nothing else, plus, for a `.astro`
-file whose `<style>` `@import`s project stylesheets, the same comparison of each of those
-(`CompiledFile.styleImports`): their rules are inlined before the compiler scopes the block. An explicit
+file whose `<style>` `@import`s project stylesheets, the same comparison of every file an
+import looked for, absent ones included (`CompiledFile.styleImports`): their rules are inlined
+before the compiler scopes the block. An explicit
 `cache.delete(path)` on write would need a seam the store does not have — it is
 read-only, and the DO writes through the workspace — and a missed delete is a stale
 bundle, which comparing the source can never produce.

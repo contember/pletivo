@@ -381,15 +381,27 @@ imported rules in the condition.
 
 An `@import` in an `.astro` `<style>` (plain CSS, no `lang`) is inlined before the compiler
 scopes the block, on both hosts, by `@pletivo/core/css-inline-imports`, as Astro's Vite
-`preprocessCSS` does: the imported rules are scoped, a condition becomes a wrapping
-`@media`, `@supports` or `@layer`, and the imported file's relative `url()`s are rebased onto
-the component. The Bun host passes it as the compiler's `preprocessStyle`; this host
+`preprocessCSS` does through postcss-import: only the `@import`s before the first rule, the
+imported rules scoped, a condition kept as a wrapping `@media`, `@supports` or `@layer`, a file
+reached twice under the same conditions inlined once. An extensionless specifier names the file
+or that name plus `.css`. The Bun host passes it as the compiler's `preprocessStyle`; this host
 inlines the bodies before the compile and hands them over as `preprocessedStyles`, data that
-crosses to the compiler isolate, and the cache entry keeps the imported files' text. A URL
-import, or one naming no file, stays as written on both, where Astro fails the build. Two
-differences: a bare specifier that names no file next to the component resolves to a
-package's stylesheet on the Bun host and stays as written here; and a package component's
-`<style>` keeps its `@import`s here. A root-relative `@import "/…"` stays as written on both.
+crosses to the compiler isolate, and the cache entry keeps the text of every file an import
+looked for, absent ones included.
+
+Where both hosts differ from Astro:
+- An imported file's relative `url()`s are rebased onto the component, so they name the file
+  the imported sheet names. Vite's `preprocessCSS` leaves them as written, to be resolved
+  against the component.
+- A URL import, or one naming no file, stays as written and moves to the top; Astro fails the
+  build on the second.
+- A root-relative `@import "/…"` stays as written.
+- A `.scss` or `.less` file imported from a plain `<style>` is inlined as written; Vite
+  compiles it first.
+
+Where this host differs from the Bun host: a bare specifier that names no file next to the
+component resolves to a package's stylesheet on the Bun host and stays as written here; and a
+package component's `<style>` keeps its `@import`s here.
 
 A `GeneratedAssetStore` now also holds those records (`getCssAsset`, `putCssAssets`); an
 implementation outside this repository has to add both methods. A record is a list of up
