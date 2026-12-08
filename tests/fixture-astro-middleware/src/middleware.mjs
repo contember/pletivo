@@ -48,6 +48,10 @@ const answers = defineMiddleware(async (context, next) => {
   // A loop through next() and the target's Astro.rewrite.
   if (path.startsWith("/next-loop")) return next("/self-rewrite/");
   if (path.startsWith("/post-rewrite")) return context.rewrite("/echo/");
+  if (path.startsWith("/uppercased")) {
+    const response = await next();
+    return new Response((await response.text()).toUpperCase(), response);
+  }
   return next();
 });
 

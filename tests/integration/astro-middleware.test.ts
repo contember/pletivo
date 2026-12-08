@@ -76,13 +76,16 @@ test("build runs the middleware around every page and writes what Astro writes",
   for (const file of new Bun.Glob("**/*").scanSync(path.join(root, "dist"))) {
     written[file] = await Bun.file(path.join(root, "dist", file)).text();
   }
-  // Astro places a scoped `<style>`'s trailing newline differently, with or without middleware.
-  const { "rewrapped-styled/index.html": styled, ...rest } = written;
+  // Astro places a scoped `<style>`'s trailing newline differently, with or without middleware. And
+  // its middleware sees the doctype, which pletivo adds after it: uppercased, Astro's reads `HTML`.
+  const { "rewrapped-styled/index.html": styled, "uppercased/index.html": uppercased, ...rest } = written;
   // No file for a response without a body, as in Astro.
   expect(rest).toEqual(ASTRO_BUILD);
   // Rewrapped as `text/plain`, the page still gets its CSS.
   expect(styled).toContain("<style>.note[data-astro-cid-");
   expect(styled).toContain("rewrapped by middleware styled:");
+  // The page marker is matched in any case, so a transformed one does not leak.
+  expect(uppercased).toBe("<!DOCTYPE html><P>UPPERCASED: PRE,USER,POST ID=NONE</P>");
   expect(output).toContain("  empty.astro: no file written, the middleware's response has no body");
   expect(output).toContain("  rewrite-empty.astro: no file written, the middleware's response has no body");
   expect(output).toContain('Astro.rewrite("/loop/") exceeded 5 hops (a cycle?): answered 508 Loop Detected, as Astro does');
@@ -136,10 +139,10 @@ test("an edit to a module the middleware imports re-renders every page of an inc
   const project = await copyFixture("tmp-astro-middleware-incremental-");
   try {
     expect((await build(project, ["--incremental"])).code).toBe(0);
-    expect((await build(project, ["--incremental"])).output).toContain("0 rendered + 23 cached");
+    expect((await build(project, ["--incremental"])).output).toContain("0 rendered + 24 cached");
     await fs.writeFile(path.join(project, "src/lib/trail.ts"), 'export const USER = "edited";\n');
     const warm = await build(project, ["--incremental"]);
-    expect(warm.output).toContain("23 rendered + 0 cached");
+    expect(warm.output).toContain("24 rendered + 0 cached");
     expect(await Bun.file(path.join(project, "dist/index.html")).text()).toBe("<!DOCTYPE html><p>index: pre,edited,post id=none</p>");
   } finally {
     await fs.rm(project, { recursive: true, force: true });
@@ -175,6 +178,24 @@ test("a middleware body that is not UTF-8 fails by name instead of being written
     const { code, output } = await build(project);
     expect(code).not.toBe(0);
     expect(output).toContain("/: the middleware's response is not UTF-8 text; pletivo writes pages as text");
+  } finally {
+    await fs.rm(project, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test("without middleware, Astro.rewrite to a page that sets its own content-type writes that page", async () => {
+  const project = await fs.mkdtemp(path.join(import.meta.dir, "tmp-astro-rewrite-typed-"));
+  try {
+    await fs.mkdir(path.join(project, "src/pages"), { recursive: true });
+    await fs.writeFile(path.join(project, "astro.config.mjs"), "export default {};\n");
+    await fs.writeFile(path.join(project, "src/pages/index.astro"), '---\nreturn Astro.rewrite("/target/");\n---\n');
+    await fs.writeFile(
+      path.join(project, "src/pages/target.astro"),
+      '---\nAstro.response.headers.set("content-type", "text/plain");\n---\n<p>target</p>\n',
+    );
+    expect((await build(project)).code).toBe(0);
+    // As Astro's build of the same project.
+    expect(await Bun.file(path.join(project, "dist/index.html")).text()).toBe("<!DOCTYPE html><p>target</p>");
   } finally {
     await fs.rm(project, { recursive: true, force: true });
   }

@@ -404,16 +404,6 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
   const emptyOutputs = new WeakSet<object>();
   /** Renders in which a page component rendered, this page's own or a rewrite target's: the CSS entry follows the innermost. */
   const pageRenders = new WeakSet<object>();
-  /** A page's own response, as its render produced it: written as a page whatever its content-type, as without middleware. */
-  const pageResponses = new WeakSet<Response>();
-
-  function pageResponse(html: string, pageContext: PageContext): Response {
-    const headers = new Headers(pageContext.response?.headers);
-    if (!headers.has("content-type")) headers.set("content-type", "text/html");
-    const response = new Response(PAGE_RENDER + html, { status: pageContext.response?.status ?? 200, headers });
-    pageResponses.add(response);
-    return response;
-  }
 
   /**
    * A page, rendered through the project's middleware as Astro renders every page, and mapped to
@@ -439,9 +429,9 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
     const text = await responseText(response, routePattern);
     // pletivo adds a page's CSS, scripts and doctype after the middleware ran, from the build's CSS
     // plan: a text body still carrying a page's render is written as a page, any other as it is.
-    const asPage = pageResponses.has(response) || (text.includes(PAGE_RENDER) && isTextResponse(response));
+    const asPage = pageResponses.has(response) || (hasPageRender(text) && isTextResponse(response));
     if (!asPage) rawOutputs.add(pageContext);
-    return text.replaceAll(PAGE_RENDER, "");
+    return withoutPageRender(text);
   }
 
   /**
@@ -1795,6 +1785,26 @@ export async function renderEndpoint(
  */
 const PAGE_RENDER = "<!--pletivo:page-render-->";
 
+/** A middleware may change the body's case, so the marker is matched without it. */
+function hasPageRender(text: string): boolean {
+  return text.toLowerCase().includes(PAGE_RENDER);
+}
+
+function withoutPageRender(text: string): string {
+  return text.replace(/<!--pletivo:page-render-->/gi, "");
+}
+
+/** A page's own response, as its render produced it: written as a page whatever its content-type, as without middleware. */
+const pageResponses = new WeakSet<Response>();
+
+function pageResponse(html: string, pageContext: PageContext): Response {
+  const headers = new Headers(pageContext.response?.headers);
+  if (!headers.has("content-type")) headers.set("content-type", "text/html");
+  const response = new Response(PAGE_RENDER + html, { status: pageContext.response?.status ?? 200, headers });
+  pageResponses.add(response);
+  return response;
+}
+
 /** A body that is text a page can carry: no content-type, `text/*` or any HTML type. */
 function isTextResponse(response: Response): boolean {
   const type = response.headers.get("content-type") ?? "";
@@ -1839,8 +1849,8 @@ async function renderComponent(
     if (result.headers.get("location")) return redirectPageHtml(result, ctx.__pageContext);
     // `return Astro.rewrite(...)`: the rewritten route's HTML, written at
     // this route's path.
-    if ((result.headers.get("content-type") ?? "").includes("html")) {
-      return (await result.text()).replaceAll(PAGE_RENDER, "");
+    if (pageResponses.has(result) || (result.headers.get("content-type") ?? "").includes("html")) {
+      return withoutPageRender(await result.text());
     }
     console.warn(
       `  Page returned a ${result.status} Response that is neither a redirect nor HTML, skipping`,
