@@ -28,6 +28,7 @@ import { projectMiddleware } from "../astro-host/middleware";
 import { bundlePageScripts } from "../astro-host/page-scripts";
 import { freezeViteVirtualModule } from "../astro-host/vite-plugins";
 import { loadConfig, type PletivoConfig } from "../config";
+import { collectionsOptionsFor } from "../content/collection";
 import { registerMdxPlugin } from "../mdx-plugin";
 import { PrepareError, prepareFailure, type PrepareDiagnostic } from "./error";
 import { readProjectInputs } from "./inputs";
@@ -433,6 +434,8 @@ function freezeConfig(
   if (routing.redirects.length > 0) frozen.redirects = routing.redirects;
   if (scopedStyleStrategy !== undefined) frozen.scopedStyleStrategy = scopedStyleStrategy;
   if (compressHTML !== undefined) frozen.compressHTML = compressHTML;
+  const collections = collectionsOptionsFor(config).astro;
+  if (collections !== undefined) frozen.astroCollections = collections;
   return frozen;
 }
 

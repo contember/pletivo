@@ -1,0 +1,16 @@
+---
+import { getCollection, getEntry } from "astro:content";
+
+// No content config: under legacy.collections every folder of src/content/ is a collection.
+const people = await getCollection("people");
+const notes = await getCollection("notes");
+const ada = await getEntry("people", "Ada Lovelace");
+// Unknown collections warn and read as empty, as in Astro.
+const missing = await getCollection("missing");
+const missingEntry = await getEntry("missing", "x");
+const drafts = await getCollection("_drafts");
+---
+<ul>{people.map((person) => <li>{person.id}: {person.data.name}</li>)}</ul>
+<p>notes: {notes.map((note) => `${note.id} → ${note.slug}`).join(", ")}</p>
+<p>ada: {ada?.data.name}</p>
+<p>missing: {missing.length}, {String(missingEntry)}, {drafts.length}</p>

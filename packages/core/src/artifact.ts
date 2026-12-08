@@ -191,6 +191,8 @@ export interface ArtifactConfig {
   inlineStylesheets?: InlineStylesheets;
   /** A numeric `vite.build.assetsInlineLimit`; absent leaves Vite's default. */
   assetsInlineLimit?: number;
+  /** Present exactly in an Astro project, whose content collections follow Astro's semantics. */
+  astroCollections?: { legacyCollections: boolean };
 }
 
 /** Injected scripts the Workers host currently emits, in semantic order. */
@@ -594,7 +596,19 @@ function parseConfig(value: unknown): ArtifactConfig {
   const config = requireObject(value, at, "an object");
   assertExactFields(
     config,
-    ["site", "markdown", "mdx", "i18n", "trailingSlash", "redirects", "scopedStyleStrategy", "compressHTML", "inlineStylesheets", "assetsInlineLimit"],
+    [
+      "site",
+      "markdown",
+      "mdx",
+      "i18n",
+      "trailingSlash",
+      "redirects",
+      "scopedStyleStrategy",
+      "compressHTML",
+      "inlineStylesheets",
+      "assetsInlineLimit",
+      "astroCollections",
+    ],
     at,
   );
   const parsed: ArtifactConfig = {};
@@ -639,6 +653,15 @@ function parseConfig(value: unknown): ArtifactConfig {
       throw new ArtifactFormatError(`${at}.assetsInlineLimit`, "expected a finite number");
     }
     parsed.assetsInlineLimit = limit;
+  }
+  if (hasOwn(config, "astroCollections")) {
+    const collections = requireObject(Reflect.get(config, "astroCollections"), `${at}.astroCollections`, "an object");
+    assertExactFields(collections, ["legacyCollections"], `${at}.astroCollections`);
+    const legacyCollections = requiredField(collections, "legacyCollections", `${at}.astroCollections`);
+    if (typeof legacyCollections !== "boolean") {
+      throw new ArtifactFormatError(`${at}.astroCollections.legacyCollections`, "expected a boolean");
+    }
+    parsed.astroCollections = { legacyCollections };
   }
   return parsed;
 }
@@ -1033,6 +1056,9 @@ function canonicalConfig(config: ArtifactConfig): ArtifactConfig {
   if (config.compressHTML !== undefined) canonical.compressHTML = config.compressHTML;
   if (config.inlineStylesheets !== undefined) canonical.inlineStylesheets = config.inlineStylesheets;
   if (config.assetsInlineLimit !== undefined) canonical.assetsInlineLimit = config.assetsInlineLimit;
+  if (config.astroCollections !== undefined) {
+    canonical.astroCollections = { legacyCollections: config.astroCollections.legacyCollections };
+  }
   return canonical;
 }
 

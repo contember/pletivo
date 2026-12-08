@@ -533,7 +533,7 @@ async function withContent(
     },
   });
   return collections.runWithContentRuntime(runtime, async () => {
-    await collections.initCollections(body.rootDir || "", body.srcDir);
+    await collections.initCollections(body.rootDir || "", body.srcDir, { astro: body.astroCollections });
     return run();
   });
 }

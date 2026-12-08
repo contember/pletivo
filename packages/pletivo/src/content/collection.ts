@@ -16,10 +16,12 @@ import fs from "fs";
 import { pathToFileURL } from "url";
 import { Glob } from "bun";
 import { z } from "zod";
+import type { AstroConfig } from "@pletivo/core/astro-host/types";
 import {
   createContentRuntime,
   imageSchemaFor,
   runWithContentRuntime,
+  type CollectionsOptions,
   type ContentHost,
   type ContentScan,
 } from "@pletivo/core/content/collection";
@@ -146,6 +148,18 @@ const bunContentRuntime = createContentRuntime(bunContentHost);
 /** Enter the Bun host's single content lifecycle. */
 export function runWithBunContentRuntime<T>(fn: () => T): T {
   return runWithContentRuntime(bunContentRuntime, fn);
+}
+
+/** What an Astro project's config (null for a pletivo-native project) tells `initCollections`. */
+export function collectionsOptionsFor(config: AstroConfig | null | undefined): CollectionsOptions {
+  if (!config) return {};
+  const legacy = config.legacy;
+  const flag = typeof legacy === "object" && legacy !== null ? Reflect.get(legacy, "collections") : undefined;
+  // Astro's config schema rejects anything but a boolean; reading it as false would hide the typo.
+  if (flag !== undefined && typeof flag !== "boolean") {
+    throw new Error(`astro.config: legacy.collections must be a boolean, got ${JSON.stringify(flag)}`);
+  }
+  return { astro: { legacyCollections: flag === true } };
 }
 
 export * from "@pletivo/core/content/collection";

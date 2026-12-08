@@ -205,3 +205,77 @@ describe("collections defined without a loader (Astro 5 legacy collections)", ()
     expect(runWithBunContentRuntime(() => getCollection("_hidden"))).rejects.toThrow('Collection "_hidden" not found');
   });
 });
+
+describe("an Astro project's collections", () => {
+  const astro = { astro: { legacyCollections: false } };
+  const legacy = { astro: { legacyCollections: true } };
+
+  test("an unknown collection warns Astro's message and reads as empty", async () => {
+    await warningsOf(() => runWithBunContentRuntime(() => initCollections(fixtureRoot, "src", astro)));
+    const found: unknown[] = [];
+    const warnings = await warningsOf(async () => {
+      found.push(await runWithBunContentRuntime(() => getCollection("nope")));
+      found.push(await runWithBunContentRuntime(() => getEntry("nope", "x")));
+      found.push(await runWithBunContentRuntime(() => getEntryBySlug("nope", "x")));
+      found.push(await runWithBunContentRuntime(() => getDataEntryById("nope", "x")));
+    });
+    expect(found).toEqual([[], undefined, undefined, undefined]);
+    const missing = 'The collection "nope" does not exist. Please ensure it is defined in your content config.';
+    expect(warnings).toEqual([
+      'The collection "nope" does not exist or is empty. Please check your content config file for errors.',
+      missing,
+      missing,
+      missing,
+    ]);
+  });
+
+  test("a pletivo-native project still fails on an unknown collection, naming its srcDir's config", async () => {
+    await warningsOf(() => runWithBunContentRuntime(() => initCollections(fixtureRoot, "app")));
+    await expect(runWithBunContentRuntime(() => getEntry("nope", "x"))).rejects.toThrow(
+      'Collection "nope" not found. Define it in app/content.config.ts or app/content/config.ts',
+    );
+  });
+
+  test("without legacy.collections a folder of JSON/YAML only is not a collection", async () => {
+    await warningsOf(() => runWithBunContentRuntime(() => initCollections(fixtureRoot, "src", astro)));
+    const warnings = await warningsOf(() => runWithBunContentRuntime(() => getCollection("people")));
+    expect(warnings).toEqual([expect.stringContaining('The collection "people" does not exist or is empty.')]);
+  });
+
+  test("under legacy.collections a folder of JSON/YAML only is a data collection, ids keeping their path", async () => {
+    const setup = await warningsOf(() => runWithBunContentRuntime(() => initCollections(fixtureRoot, "src", legacy)));
+    // Astro does not auto-generate, and so does not warn, under the flag.
+    expect(setup).toEqual([]);
+    const people = await runWithBunContentRuntime(() => getCollection("people"));
+    expect(people.map((e) => ({ id: e.id, slug: e.slug, name: e.data.name }))).toEqual([
+      { id: "Ada Lovelace", slug: undefined, name: "Ada" },
+      { id: "team/Grace Hopper", slug: undefined, name: "Grace" },
+    ]);
+    expect((await runWithBunContentRuntime(() => getEntry("people", "Ada Lovelace")))?.data.name).toBe("Ada");
+    const orphan = await runWithBunContentRuntime(() => getCollection("orphan"));
+    expect(orphan.map((e) => e.slug)).toEqual(["first"]);
+    const hidden = await warningsOf(() => runWithBunContentRuntime(() => getCollection("_hidden")));
+    expect(hidden).toEqual([expect.stringContaining('The collection "_hidden" does not exist or is empty.')]);
+  });
+
+  test("under legacy.collections a folder whose files all sit below a _-prefixed path is not a collection", async () => {
+    await warningsOf(() => runWithBunContentRuntime(() => initCollections(fixtureRoot, "src", legacy)));
+    const warnings = await warningsOf(() => runWithBunContentRuntime(() => getCollection("wip")));
+    expect(warnings).toEqual([
+      'The collection "wip" does not exist or is empty. Please check your content config file for errors.',
+    ]);
+  });
+
+  test("under legacy.collections a collection with a loader does not stop config-less folders being read", async () => {
+    const loaderRoot = path.join(import.meta.dir, "../fixture-legacy-collections-loader");
+    await runWithBunContentRuntime(() => initCollections(loaderRoot, "src", legacy));
+    const people = await runWithBunContentRuntime(() => getCollection("people"));
+    expect(people.map((e) => e.id)).toEqual(["Ada"]);
+    expect((await runWithBunContentRuntime(() => getCollection("posts"))).map((e) => e.id)).toEqual(["post"]);
+
+    // Without the flag, a loader turns Astro's auto-generation off.
+    await runWithBunContentRuntime(() => initCollections(loaderRoot, "src", astro));
+    const warnings = await warningsOf(() => runWithBunContentRuntime(() => getCollection("people")));
+    expect(warnings).toEqual([expect.stringContaining('The collection "people" does not exist or is empty.')]);
+  });
+});
