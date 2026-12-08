@@ -749,6 +749,11 @@ describe("pletivo prepare", () => {
 describe("pletivo prepare, browser scripts", () => {
   const browserProject = path.join(fixtures, "browser-scripts");
 
+  test("a pletivo-native project carries no Astro collection semantics, so the isolate still fails on an unknown collection", async () => {
+    const site = await prepare(browserProject);
+    expect(site.artifact.config.astroCollections).toBeUndefined();
+  });
+
   test("closes processed <script> imports with browser conditions, apart from the server graph", async () => {
     const site = await prepare(browserProject);
     const browser = site.artifact.browserResolutions ?? [];

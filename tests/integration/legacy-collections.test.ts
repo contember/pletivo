@@ -257,4 +257,25 @@ describe("an Astro project's collections", () => {
     const hidden = await warningsOf(() => runWithBunContentRuntime(() => getCollection("_hidden")));
     expect(hidden).toEqual([expect.stringContaining('The collection "_hidden" does not exist or is empty.')]);
   });
+
+  test("under legacy.collections a folder whose files all sit below a _-prefixed path is not a collection", async () => {
+    await warningsOf(() => runWithBunContentRuntime(() => initCollections(fixtureRoot, "src", legacy)));
+    const warnings = await warningsOf(() => runWithBunContentRuntime(() => getCollection("wip")));
+    expect(warnings).toEqual([
+      'The collection "wip" does not exist or is empty. Please check your content config file for errors.',
+    ]);
+  });
+
+  test("under legacy.collections a collection with a loader does not stop config-less folders being read", async () => {
+    const loaderRoot = path.join(import.meta.dir, "../fixture-legacy-collections-loader");
+    await runWithBunContentRuntime(() => initCollections(loaderRoot, "src", legacy));
+    const people = await runWithBunContentRuntime(() => getCollection("people"));
+    expect(people.map((e) => e.id)).toEqual(["Ada"]);
+    expect((await runWithBunContentRuntime(() => getCollection("posts"))).map((e) => e.id)).toEqual(["post"]);
+
+    // Without the flag, a loader turns Astro's auto-generation off.
+    await runWithBunContentRuntime(() => initCollections(loaderRoot, "src", astro));
+    const warnings = await warningsOf(() => runWithBunContentRuntime(() => getCollection("people")));
+    expect(warnings).toEqual([expect.stringContaining('The collection "people" does not exist or is empty.')]);
+  });
 });
