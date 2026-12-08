@@ -8,7 +8,7 @@ import { escapeStyleEnd } from "@pletivo/core/inline-style";
 import { collectionsOptionsFor, getContentBaseDirs, initCollections, runWithBunContentRuntime } from "./content/collection";
 import { resetIslandRegistry, getUsedIslands } from "@pletivo/runtime/island";
 import { runInPage, runWithRenderTracking, rewriteTarget, AstroCookies, MAX_REWRITE_DEPTH, type AstroResponse, type PageContext } from "@pletivo/runtime/astro-shim";
-import { callMiddleware, createMiddlewareContext } from "@pletivo/runtime/middleware";
+import { callMiddleware, createMiddlewareContext, type RewrittenRoute } from "@pletivo/runtime/middleware";
 import { hydrationScript } from "@pletivo/runtime/hydration";
 import { finalizeIslandScripts } from "@pletivo/runtime/astro-islands/index";
 import { hmrClientScript } from "@pletivo/runtime/hmr-client";
@@ -367,7 +367,8 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
   }
 
   type RenderOutcome =
-    | { ok: true; html: string; response?: AstroResponse; cookies?: AstroCookies }
+    // `served`: the middleware's response for the page, which may carry headers and cookies it set.
+    | { ok: true; html: string; response?: AstroResponse; cookies?: AstroCookies; served?: Response }
     // The page returned a Response itself (`Astro.redirect` / `Astro.rewrite`):
     // pass it through.
     | { ok: true; raw: Response }
@@ -397,6 +398,8 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
     locals: Record<string, unknown>;
     /** A middleware `next(payload)`: the target renders without the middleware again, as in Astro. */
     withoutMiddleware?: boolean;
+    /** The rewriting request's client: the target's request is a copy, which has no socket. */
+    clientAddress?: string;
   }
 
   /**
@@ -407,12 +410,18 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
     target: string,
     req: Request,
     context: RewriteContext,
+    /** The payload when it was a `Request`: Astro renders the target with it as it is. */
+    payloadRequest?: Request,
   ): Promise<Response | null> {
     if (context.depth > MAX_REWRITE_DEPTH) {
-      throw new Error(
-        `Astro.rewrite("${target}") exceeded ${MAX_REWRITE_DEPTH} hops (a cycle?)`,
-      );
+      // Astro's answer to a rewrite loop.
+      return new Response("Loop Detected", {
+        status: 508,
+        statusText: `Astro.rewrite("${target}") exceeded ${MAX_REWRITE_DEPTH} hops (a cycle?)`,
+      });
     }
+    // As Astro's `copyRequest`: the rewriting request at the target's URL.
+    const targetRequest = payloadRequest ?? new Request(new URL(target, req.url), { method: req.method, headers: req.headers });
     const routePath = rewriteRoutePath(target);
     for (const route of routes) {
       const params = matchRoute(route, routePath);
@@ -421,7 +430,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
         route,
         params,
         routePath,
-        req,
+        targetRequest,
         undefined,
         context,
       );
@@ -437,14 +446,24 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
     return rawPath === "/" ? "/" : rawPath.replace(/\/$/, "");
   }
 
-  /** The params of the route a URL renders, which a middleware `sequence` step passes on after a rewrite. */
-  function paramsAt(url: URL): RouteParams {
+  /** The route a URL renders, whose params and pattern a middleware `sequence` step passes on after a rewrite. */
+  function routeAt(url: URL): RewrittenRoute | null {
     const routed = rewriteRoutePath(url.pathname);
     for (const route of routes) {
       const params = matchRoute(route, routed);
-      if (params !== null) return params;
+      if (params !== null) return { params, routePattern: routePathOf(route) };
     }
-    return {};
+    return null;
+  }
+
+  /** As Astro after middleware: the cookies the render context set reach the browser on any response. */
+  function withContextCookies(response: Response, cookies: AstroCookies): Response {
+    const present = new Set(response.headers.getSetCookie());
+    const missing = [...cookies.headers()].filter((cookie) => !present.has(cookie));
+    if (missing.length === 0) return response;
+    const headers = new Headers(response.headers);
+    for (const cookie of missing) headers.append("set-cookie", cookie);
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   }
 
   /** An HTML render as the dev server serves it, with what the page wrote to `Astro.response` and `Astro.cookies`. */
@@ -514,6 +533,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       };
       const astroCookies = rewrittenFrom?.cookies ?? new AstroCookies(request);
       const locals = rewrittenFrom?.locals ?? {};
+      const clientAddress = rewrittenFrom?.clientAddress ?? clientAddressOf(request);
       const pageContext = {
         url: new URL(pathname || "/", origin),
         site: siteUrl,
@@ -525,14 +545,15 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
         response: astroResponse,
         cookies: astroCookies,
         locals,
-        rewrite: (target: string) =>
+        rewrite: (target: string, payloadRequest?: Request) =>
           resolveRewrite(target, request, {
             depth: (rewrittenFrom?.depth ?? 0) + 1,
             response: astroResponse,
             cookies: astroCookies,
             locals,
-          }),
-        clientAddress: clientAddressOf(request),
+            clientAddress,
+          }, payloadRequest),
+        clientAddress,
       };
 
       const onRequest = rewrittenFrom?.withoutMiddleware
@@ -542,7 +563,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       // The page's own render is the last `next()`; kept, so a page the middleware passes through
       // is served as one (error snapshots included), not as an opaque Response.
       const page: { outcome?: RenderOutcome; response?: Response } = {};
-      const context = createMiddlewareContext(pageContext, props, routePathOf(route), paramsAt);
+      const context = createMiddlewareContext(pageContext, props, routePathOf(route), routeAt);
       const response = await callMiddleware(onRequest, context, async (payload) => {
         if (payload !== undefined) {
           const rewritten = await resolveRewrite(rewriteTarget(payload), request, {
@@ -551,7 +572,8 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
             cookies: astroCookies,
             locals,
             withoutMiddleware: true,
-          });
+            clientAddress,
+          }, payload instanceof Request ? payload : undefined);
           return rewritten ?? new Response(null, { status: 404 });
         }
         const outcome = await renderBody();
@@ -561,8 +583,11 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
         page.response = "raw" in outcome ? outcome.raw : htmlOutcomeResponse(outcome);
         return page.response;
       });
-      if (page.outcome !== undefined && response === page.response) return page.outcome;
-      return { ok: true, raw: response };
+      const served = withContextCookies(response, astroCookies);
+      if (page.outcome !== undefined && "html" in page.outcome && response === page.response) {
+        return { ...page.outcome, served };
+      }
+      return { ok: true, raw: served };
 
       async function renderBody(): Promise<RenderOutcome | null> {
         resetIslandRegistry();
@@ -877,7 +902,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
     if (outcome.ok) {
       if ("raw" in outcome) return outcome.raw;
       if (!seesRawErrors(req)) snapshots.remember(pathname, outcome.html);
-      return htmlOutcomeResponse(outcome);
+      return outcome.served ?? htmlOutcomeResponse(outcome);
     }
     if (seesRawErrors(req)) {
       return new Response(formatDevErrorHtml(outcome.error), { headers: htmlHeaders });

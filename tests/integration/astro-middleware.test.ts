@@ -14,9 +14,19 @@ const ASTRO_BUILD: Record<string, string> = {
   // `context.rewrite()` runs the middleware again for the target.
   "context-rewrite/index.html": "<!DOCTYPE html><p>target: pre,user,post id=none</p>",
   // `next(path)` in the first step: the second step sees the target route's params.
-  "next-rewrite/index.html": "<!DOCTYPE html><p>item 42: pre,user,post id=42</p>",
-  "item/42/index.html": "<!DOCTYPE html><p>item 42: pre,user,post id=42</p>",
+  "next-rewrite/index.html": "<!DOCTYPE html><p>item 42: pre,user,post id=42 from=none</p>",
+  // A `Request` payload is the target's request as it is, headers included.
+  "request-rewrite/index.html": "<!DOCTYPE html><p>item 42: pre,user,post id=42 from=middleware</p>",
+  "item/42/index.html": "<!DOCTYPE html><p>item 42: pre,user,post id=42 from=none</p>",
   "plain/index.html": "PLAIN TEXT",
+  // A rewrite keeps the target's response: plain text stays plain, an empty one writes no file.
+  "rewrite-plain/index.html": "PLAIN TEXT",
+  // Rewrapped by the middleware as `text/plain`, the body is still the page and written as one.
+  "rewrapped/index.html": "<!DOCTYPE html><p>rewrapped by middleware rewrapped: pre,user,post id=none</p>",
+  // The middleware sees the content-type the page set.
+  "typed/index.html": "<!DOCTYPE html><p>typed text/plain; charset=utf-8: pre,user,post id=none</p>",
+  "headers/index.html": "<!DOCTYPE html><p>headers: pre,user,post id=none</p>",
+  "loop/index.html": "Loop Detected",
   "redirect/index.html":
     '<!doctype html><title>Redirecting to: /target/</title><meta http-equiv="refresh" content="0;url=/target/">' +
     '<meta name="robots" content="noindex"><link rel="canonical" href="/target/"><body>\t' +
@@ -50,7 +60,9 @@ test("build runs the middleware around every page and writes what Astro writes",
   }
   // No file for a response without a body, as in Astro.
   expect(written).toEqual(ASTRO_BUILD);
-  expect(output).toContain("empty.astro: no file written, the middleware's response has no body");
+  expect(output).toContain("  empty.astro: no file written, the middleware's response has no body");
+  expect(output).toContain("  rewrite-empty.astro: no file written, the middleware's response has no body");
+  expect(output).toContain('Astro.rewrite("/loop/") exceeded 5 hops (a cycle?): answered 508 Loop Detected, as Astro does');
 }, 60_000);
 
 test("dev serves each page through the middleware, and an edit to it applies without a restart", async () => {
@@ -59,7 +71,19 @@ test("dev serves each page through the middleware, and an edit to it applies wit
   try {
     const get = (pathname: string) => fetch(new URL(pathname, server.url), { redirect: "manual" });
     expect(await (await get("/")).text()).toContain("<p>index: pre,user,post id=none</p>");
-    expect(await (await get("/next-rewrite/")).text()).toContain("<p>item 42: pre,user,post id=42</p>");
+    expect(await (await get("/next-rewrite/")).text()).toContain("<p>item 42: pre,user,post id=42 from=none</p>");
+    expect(await (await get("/request-rewrite/")).text()).toContain("<p>item 42: pre,user,post id=42 from=middleware</p>");
+    expect(await (await get("/rewrapped/")).text()).toContain("<p>rewrapped by middleware rewrapped:");
+    expect(await (await get("/rewrite-plain/")).text()).toBe("PLAIN TEXT");
+    expect((await get("/rewrite-empty/")).status).toBe(404);
+    const loop = await get("/loop/");
+    expect({ status: loop.status, body: await loop.text() }).toEqual({ status: 508, body: "Loop Detected" });
+    // What the middleware set on the page's response, and through `context.cookies`, is served.
+    const headers = await get("/headers/");
+    expect({ header: headers.headers.get("x-middleware"), cookie: headers.headers.get("set-cookie") }).toEqual({
+      header: "set",
+      cookie: "middleware=set",
+    });
     expect(await (await get("/context-rewrite/")).text()).toContain("<p>target: pre,user,post id=none</p>");
     expect(await (await get("/transformed/")).text()).toContain("<p>transformed by middleware transformed:");
     expect(await (await get("/plain/")).text()).toBe("PLAIN TEXT");
@@ -85,10 +109,10 @@ test("an edit to a module the middleware imports re-renders every page of an inc
   const project = await copyFixture("tmp-astro-middleware-incremental-");
   try {
     expect((await build(project, ["--incremental"])).code).toBe(0);
-    expect((await build(project, ["--incremental"])).output).toContain("0 rendered + 8 cached");
+    expect((await build(project, ["--incremental"])).output).toContain("0 rendered + 14 cached");
     await fs.writeFile(path.join(project, "src/lib/trail.ts"), 'export const USER = "edited";\n');
     const warm = await build(project, ["--incremental"]);
-    expect(warm.output).toContain("8 rendered + 0 cached");
+    expect(warm.output).toContain("14 rendered + 0 cached");
     expect(await Bun.file(path.join(project, "dist/index.html")).text()).toBe("<!DOCTYPE html><p>index: pre,edited,post id=none</p>");
   } finally {
     await fs.rm(project, { recursive: true, force: true });
@@ -106,6 +130,24 @@ test("addMiddleware() without an order fails with Astro's message", async () => 
     );
     const { output } = await build(project);
     expect(output).toContain('The "no-order" integration is trying to add middleware but did not specify an order.');
+  } finally {
+    await fs.rm(project, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test("a middleware body that is not UTF-8 fails by name instead of being written decoded", async () => {
+  const project = await fs.mkdtemp(path.join(import.meta.dir, "tmp-astro-middleware-binary-"));
+  try {
+    await fs.mkdir(path.join(project, "src/pages"), { recursive: true });
+    await fs.writeFile(path.join(project, "src/pages/index.astro"), "<p>x</p>\n");
+    await fs.writeFile(path.join(project, "astro.config.mjs"), "export default {};\n");
+    await fs.writeFile(
+      path.join(project, "src/middleware.mjs"),
+      'export const onRequest = () => new Response(new Uint8Array([0, 255, 128, 65]), { headers: { "content-type": "application/octet-stream" } });\n',
+    );
+    const { code, output } = await build(project);
+    expect(code).not.toBe(0);
+    expect(output).toContain("/: the middleware's response is not UTF-8 text; pletivo writes pages as text");
   } finally {
     await fs.rm(project, { recursive: true, force: true });
   }

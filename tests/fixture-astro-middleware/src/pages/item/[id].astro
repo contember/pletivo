@@ -4,4 +4,4 @@ export function getStaticPaths() {
 }
 const { trail, id } = Astro.locals;
 ---
-<p>item {Astro.params.id}: {trail.join(",")} id={id}</p>
+<p>item {Astro.params.id}: {trail.join(",")} id={id} from={Astro.request.headers.get("x-from") ?? "none"}</p>

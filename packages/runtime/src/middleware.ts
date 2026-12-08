@@ -25,12 +25,17 @@ export type MiddlewareHandler = (
 ) => Promise<Response | undefined | void> | Response | undefined | void;
 
 /**
- * Set by the host on the context: the params of the route a rewritten URL renders, which a
- * `sequence` step passes on to the next one, as Astro's does.
+ * Set by the host on the context: the route a rewritten URL renders, whose params and pattern a
+ * `sequence` step passes on to the next one, as Astro's does. Null when no route matches.
  */
-export const REWRITE_PARAMS = Symbol.for("pletivo.middleware.rewriteParams");
+export const REWRITE_ROUTE = Symbol.for("pletivo.middleware.rewriteRoute");
 
-type RewriteParams = (url: URL) => Record<string, string | undefined>;
+export interface RewrittenRoute {
+  params: Record<string, string | undefined>;
+  routePattern: string;
+}
+
+type RewriteRoute = (url: URL) => RewrittenRoute | null;
 
 /**
  * The context Astro gives middleware for a page. Its request, locals and cookies are set on
@@ -40,7 +45,7 @@ export function createMiddlewareContext(
   pageContext: PageContext,
   props: Record<string, unknown>,
   routePattern: string,
-  rewriteParams: RewriteParams,
+  rewriteRoute: RewriteRoute,
 ): MiddlewareContext {
   const url = pageContext.url ?? new URL("http://localhost/");
   const request = (pageContext.request ??= new Request(url));
@@ -51,7 +56,13 @@ export function createMiddlewareContext(
     url: new URL(url),
     params: pageContext.params ?? {},
     props,
-    locals,
+    get locals() {
+      return locals;
+    },
+    // As Astro: a reassigned `locals` would no longer be the object the page reads.
+    set locals(_value: Record<string, unknown>) {
+      throw new Error("`locals` can not be assigned directly. Set a `locals` property instead.");
+    },
     cookies,
     site: pageContext.site,
     generator: "pletivo",
@@ -73,7 +84,7 @@ export function createMiddlewareContext(
       return pageContext.clientAddress;
     },
   });
-  Reflect.set(context, REWRITE_PARAMS, rewriteParams);
+  Reflect.set(context, REWRITE_ROUTE, rewriteRoute);
   return context;
 }
 
@@ -103,8 +114,10 @@ export function sequence(...handlers: (MiddlewareHandler | undefined | null)[]):
           carried = payload;
           current.request = request;
           current.url = new URL(request.url);
-          const params = Reflect.get(current, REWRITE_PARAMS);
-          if (isRewriteParams(params)) current.params = params(current.url);
+          const routeAt = Reflect.get(current, REWRITE_ROUTE);
+          const route = isRewriteRoute(routeAt) ? routeAt(current.url) : null;
+          current.params = route?.params ?? {};
+          if (route !== null) current.routePattern = route.routePattern;
         }
         const response = await apply(index + 1, current);
         if (response instanceof Response) return response;
@@ -155,6 +168,6 @@ function middlewareNotAResponse(): Error {
   );
 }
 
-function isRewriteParams(value: unknown): value is RewriteParams {
+function isRewriteRoute(value: unknown): value is RewriteRoute {
   return typeof value === "function";
 }

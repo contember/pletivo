@@ -124,8 +124,11 @@ export interface AstroGlobal {
 
 export type RewritePayload = string | URL | Request;
 
-/** Resolves a rewrite target to a Response. Supplied by dev.ts / build.ts. */
-export type RewriteHandler = (pathname: string) => Promise<Response | null>;
+/**
+ * Resolves a rewrite target to a Response. Supplied by dev.ts / build.ts. `request` is the
+ * payload when it was a `Request`, which Astro renders the target with as it is.
+ */
+export type RewriteHandler = (pathname: string, request?: Request) => Promise<Response | null>;
 
 /** Hop limit before a chain of rewrites is treated as a cycle. */
 export const MAX_REWRITE_DEPTH = 5;
@@ -141,10 +144,6 @@ interface SlotsAccessor {
   render(name: string, args?: unknown[]): Promise<HtmlString>;
 }
 
-/**
- * Normalize an `Astro.rewrite` payload to a path. Astro accepts a string, a
- * URL, or a Request; only the path (plus query) is meaningful to routing.
- */
 /** `Astro.rewrite` (and middleware's `context.rewrite`) over the host's resolver. */
 export function pageRewrite(pageContext: PageContext): (payload: RewritePayload) => Promise<Response> {
   return async (payload) => {
@@ -155,7 +154,7 @@ export function pageRewrite(pageContext: PageContext): (payload: RewritePayload)
           `no route resolver was provided.`,
       );
     }
-    const out = await pageContext.rewrite(target);
+    const out = await pageContext.rewrite(target, payload instanceof Request ? payload : undefined);
     if (!out) {
       throw new Error(`Astro.rewrite("${target}") matched no route.`);
     }
@@ -163,6 +162,10 @@ export function pageRewrite(pageContext: PageContext): (payload: RewritePayload)
   };
 }
 
+/**
+ * Normalize an `Astro.rewrite` payload to a path. Astro accepts a string, a
+ * URL, or a Request; only the path (plus query) is meaningful to routing.
+ */
 export function rewriteTarget(payload: RewritePayload): string {
   if (typeof payload === "string") return payload;
   const url = payload instanceof URL ? payload : new URL(payload.url);

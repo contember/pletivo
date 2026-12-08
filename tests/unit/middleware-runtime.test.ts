@@ -11,7 +11,7 @@ function context(pathname = "/", params: Record<string, string | undefined> = {}
     { url: new URL(pathname, "http://localhost"), params },
     {},
     "/",
-    (url) => (url.pathname.startsWith("/item/") ? { id: url.pathname.split("/")[2] } : {}),
+    (url) => (url.pathname.startsWith("/item/") ? { params: { id: url.pathname.split("/")[2] }, routePattern: "/item/[id]" } : null),
   );
 }
 
@@ -57,21 +57,28 @@ test("a rewrite in an earlier step moves the context and carries to the page", a
   const onRequest = sequence(
     (_c, next) => next("/item/42"),
     (c, next) => {
-      seen = `${c.url.pathname} ${c.params.id}`;
+      seen = `${c.url.pathname} ${c.params.id} ${String(c.routePattern)}`;
       return next();
     },
   );
   const response = await callMiddleware(onRequest, context(), page);
-  expect(seen).toBe("/item/42 42");
+  expect(seen).toBe("/item/42 42 /item/[id]");
   expect(await response.text()).toBe("page /item/42");
 });
 
 test("the context shares request, locals and cookies with the page context", () => {
   const pageContext = { url: new URL("http://localhost/a") };
-  const c = createMiddlewareContext(pageContext, {}, "/a", () => ({}));
+  const c = createMiddlewareContext(pageContext, {}, "/a", () => null);
   c.locals.x = 1;
   expect(Reflect.get(pageContext, "locals")).toEqual({ x: 1 });
   expect(Reflect.get(pageContext, "request")).toBe(c.request);
   expect(c.isPrerendered).toBe(true);
   expect(() => c.clientAddress).toThrow("not available in a static build");
+});
+
+test("reassigning locals fails with Astro's message, as the page would not see the new object", () => {
+  const c = context();
+  expect(() => {
+    c.locals = {};
+  }).toThrow("`locals` can not be assigned directly.");
 });

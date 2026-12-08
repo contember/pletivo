@@ -15,6 +15,29 @@ const answers = defineMiddleware(async (context, next) => {
     const html = await response.text();
     return new Response(html.replace("TRANSFORM_ME", "transformed by middleware"), response);
   }
+  // Rewrapped without a content-type: still the page, with its CSS.
+  if (path.startsWith("/rewrapped")) {
+    const response = await next();
+    return new Response((await response.text()).replace("REWRAP_ME", "rewrapped by middleware"));
+  }
+  if (path.startsWith("/rewrite-empty")) return context.rewrite("/empty/");
+  if (path.startsWith("/rewrite-plain")) return context.rewrite("/plain/");
+  // The page set its own content-type, which the middleware sees.
+  if (path.startsWith("/typed")) {
+    const response = await next();
+    return new Response((await response.text()).replace("MEDIA", response.headers.get("content-type")));
+  }
+  if (path.startsWith("/request-rewrite")) {
+    return next(new Request(new URL("/item/42/", context.url), { headers: { "x-from": "middleware" } }));
+  }
+  if (path.startsWith("/loop")) return context.rewrite("/loop/");
+  // Served by dev with the header and the cookie; a build writes the page.
+  if (path.startsWith("/headers")) {
+    const response = await next();
+    response.headers.set("x-middleware", "set");
+    context.cookies.set("middleware", "set");
+    return response;
+  }
   return next();
 });
 
