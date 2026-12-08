@@ -5,6 +5,8 @@ import { relativeCssAssetRefs, splitCssAssetRef } from "@pletivo/core/css-asset-
 import { inlineStyleImports } from "../style-imports";
 import { offeredSuffix, type FrameworkCompiler } from "@pletivo/core/framework-compile/types";
 import { compileMdModule } from "../md-plugin";
+import type { SourceLoader } from "../code-occurrences";
+import { expandGlobs } from "../import-meta-glob";
 
 /**
  * Build the per-file static-import graph by parsing each source file's
@@ -119,6 +121,8 @@ async function scanImportsOf(file: string): Promise<Set<string>> {
 	let cssAssets: string[] = [];
 	/** Stylesheets an `.astro` `<style>` inlined, which land in the cached page too. */
 	const styleImports: string[] = [];
+	/** Directories an `import.meta.glob` lists: a file added there may join the page. */
+	const globBases: string[] = [];
 
 	if (ext === ".astro") {
 		try {
@@ -134,7 +138,9 @@ async function scanImportsOf(file: string): Promise<Set<string>> {
 					? script.code
 					: `import ${JSON.stringify(script.src)};`
 			);
-			scanSource = [result.code, ...scriptSources].join("\n");
+			const globbed = globbedSource(result.code, file, "ts", true);
+			globBases.push(...globbed.bases);
+			scanSource = [globbed.code, ...scriptSources].join("\n");
 			cssAssets = result.css.flatMap((css) => cssAssetFiles(css, file));
 		} catch {
 			// If the compiler can't parse the file (mid-edit, syntax
@@ -174,6 +180,12 @@ async function scanImportsOf(file: string): Promise<Set<string>> {
 		scanExt = `.${compiled.loader}`;
 	}
 
+	if (ext !== ".astro" && ext !== ".md") {
+		const globbed = globbedSource(scanSource, file, globLoader(scanExt), false);
+		globBases.push(...globbed.bases);
+		scanSource = globbed.code;
+	}
+
 	let raw: { path: string; kind?: string }[];
 	try {
 		raw = pickTranspiler(scanExt).scanImports(scanSource);
@@ -185,6 +197,9 @@ async function scanImportsOf(file: string): Promise<Set<string>> {
 	// Missing ones too: their fingerprint changes when the file appears, and the page must render it.
 	for (const asset of cssAssets) {
 		if (!(await isDirectory(asset))) out.add(asset);
+	}
+	for (const base of globBases) {
+		if (!base.includes("/node_modules/")) out.add(base);
 	}
 	for (const stylesheet of styleImports) {
 		if (!stylesheet.includes("/node_modules/") && (!projectRoot || stylesheet.startsWith(projectRoot))) out.add(stylesheet);
@@ -219,6 +234,28 @@ async function compileFrameworkSource(source: string, file: string): Promise<{ c
 		if (output !== null) return output;
 	}
 	return null;
+}
+
+/**
+ * `code` with its globs expanded as the loader expands them, so their matches are imports here
+ * too. Without a project root, or when a glob is invalid, nothing is expanded: the loader names it.
+ */
+function globbedSource(code: string, file: string, loader: SourceLoader, astro: boolean): { code: string; bases: string[] } {
+	if (!projectRoot) return { code, bases: [] };
+	try {
+		const globbed = expandGlobs(code, file, loader, projectRoot, astro);
+		return globbed === null ? { code, bases: [] } : { code: globbed.code, bases: globbed.bases };
+	} catch {
+		return { code, bases: [] };
+	}
+}
+
+/** The loader a Bun plugin parses a file of this extension with; `.js` takes JSX there too. */
+function globLoader(ext: string): SourceLoader {
+	if (ext === ".tsx") return "tsx";
+	if (ext === ".ts" || ext === ".mts" || ext === ".cts") return "ts";
+	if (ext === ".mdx") return "js";
+	return "jsx";
 }
 
 function pickTranspiler(ext: string): Bun.Transpiler {
