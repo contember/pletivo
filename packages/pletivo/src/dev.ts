@@ -31,6 +31,8 @@ import {
   codeFromLoadResult,
   pluginLoad,
   pluginResolveId,
+  projectMiddleware,
+  warnUnrunMiddleware,
   type SetupFailure,
 } from "./astro-host";
 import { resolveConfigWatchFiles, watchConfigFiles, type ConfigWatcher } from "./dev-config-watch";
@@ -232,6 +234,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
   if (astroHost) await registerHtmlPlugin();
   const srcDirError = srcDirMismatch(projectRoot, config.srcDir, astroHost?.configuredSrcDir);
   if (srcDirError) throw new ProjectConfigError(srcDirError);
+  warnUnrunMiddleware(projectMiddleware(projectRoot, config.srcDir, astroHost));
   // Before initCollections: content.config.ts is the first project module imported.
   installImportMetaEnv({ mode: "dev", base: config.base, astroConfig: astroHost?.config });
 
