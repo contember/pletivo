@@ -3,6 +3,7 @@ import type { Node } from "@astrojs/compiler/types";
 import type { ScopedStyleStrategy } from "@pletivo/core/astro-host/scoped-style";
 import type { ArtifactTrailingSlash } from "@pletivo/core/artifact";
 import { normalizeRootRelativeFilename } from "@pletivo/core/astro-host/compile-options";
+import { stylesInlineImports } from "@pletivo/core/css-imports";
 import { inlineCssImports } from "@pletivo/core/css-inline-imports";
 import { extractImportMetaGlobs, ImportMetaGlobError, rewriteAstroGlobs } from "@pletivo/core/import-meta-glob";
 import { markdownModule } from "@pletivo/core/content/markdown-module";
@@ -196,8 +197,8 @@ async function preprocessStyles(
   const bodies: string[] = [];
   const visit = (node: Node): void => {
     if (is.element(node) && node.name === "style") {
-      const lang = node.attributes.find((attribute) => attribute.name === "lang")?.value ?? "css";
-      if (lang.toLowerCase() === "css") bodies.push(node.children.filter(is.text).map((child) => child.value).join(""));
+      const lang = node.attributes.find((attribute) => attribute.name === "lang")?.value;
+      if (stylesInlineImports(lang)) bodies.push(node.children.filter(is.text).map((child) => child.value).join(""));
       return;
     }
     if (is.parent(node)) for (const child of node.children) visit(child);

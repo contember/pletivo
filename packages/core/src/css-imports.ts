@@ -1,6 +1,14 @@
 /** CSS `@import` discovery shared by `pletivo prepare` and the Workers host. */
 
 /**
+ * Whether a `<style>` block's `lang` names CSS whose `@import`s Vite's `preprocessCSS` inlines:
+ * none or an empty one (Astro reads it as `css`), `css`, `postcss` or `pcss`.
+ */
+export function stylesInlineImports(lang: string | undefined): boolean {
+  return ["css", "postcss", "pcss"].includes((lang || "css").toLowerCase());
+}
+
+/**
  * The targets of a stylesheet's `@import` rules, in source order. A tokenizer, not a
  * search: an `@import` inside a comment or a string is no import. `url()` references
  * elsewhere in the sheet are assets, not imports, and are not returned.

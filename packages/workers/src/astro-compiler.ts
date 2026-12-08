@@ -14,6 +14,7 @@ import type {
   TransformOptions,
   TransformResult,
 } from "@astrojs/compiler/types";
+import { stylesInlineImports } from "@pletivo/core/css-imports";
 import { a as Go } from "./vendor/wasm_exec.js";
 
 /** Where the Go program publishes its API once `main()` has run. */
@@ -67,10 +68,10 @@ function goOptions(options: PletivoTransformOptions): TransformOptions {
   return {
     ...rest,
     // A promise every time: the Go program awaits the answer, and panics on a `null` one.
-    // Plain-CSS blocks only, as they were preprocessed: a `lang="scss"` body may read the same.
+    // CSS blocks only, as they were preprocessed: a `lang="scss"` body may read the same.
     preprocessStyle: async (content, attrs) => ({
       code:
-        (attrs.lang ?? "css").toLowerCase() === "css" && Object.hasOwn(preprocessedStyles, content)
+        stylesInlineImports(attrs.lang) && Object.hasOwn(preprocessedStyles, content)
           ? preprocessedStyles[content]
           : content,
     }),
