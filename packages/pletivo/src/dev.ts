@@ -234,7 +234,6 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
   if (astroHost) await registerHtmlPlugin();
   const srcDirError = srcDirMismatch(projectRoot, config.srcDir, astroHost?.configuredSrcDir);
   if (srcDirError) throw new ProjectConfigError(srcDirError);
-  warnUnrunMiddleware(projectMiddleware(projectRoot, config.srcDir, astroHost?.addedMiddleware ?? null));
   // Before initCollections: content.config.ts is the first project module imported.
   installImportMetaEnv({ mode: "dev", base: config.base, astroConfig: astroHost?.config });
 
@@ -269,6 +268,9 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
     const recovered = await astroHost.retryFailedSetup();
     if (recovered.length > 0) console.log(`  astro:config:setup recovered → ${recovered.join(", ")}`);
   }
+  // Again on every file change and setup recovery: a new src/middleware or a recovered hook's addMiddleware().
+  const warnMiddleware = (): void => warnUnrunMiddleware(projectMiddleware(projectRoot, config.srcDir, astroHost?.addedMiddleware ?? null));
+  warnMiddleware();
   await wireAstroRenderers();
   {
     const vite = astroHost?.config.vite as
@@ -301,6 +303,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
     const recovered = await astroHost.retryFailedSetup();
     if (recovered.length === 0) return;
     console.log(`  astro:config:setup recovered → ${recovered.join(", ")}`);
+    warnMiddleware();
     // A recovered hook may have registered a renderer. A process wires one set (its compilers are
     // Bun plugins), so changing a wired set takes a new process, as a config change does.
     const names = rendererNames();
@@ -1454,6 +1457,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       }
 
       await retrySetup(true);
+      warnMiddleware();
       broadcastHmr(JSON.stringify({ type: hmrType }));
     }),
   );

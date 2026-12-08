@@ -241,7 +241,9 @@ export async function initAstroHost(
           ? (entry.entrypoint.protocol === "file:" ? fileURLToPath(entry.entrypoint) : entry.entrypoint.href)
           : entry.entrypoint;
         // A retried hook registers again: keep the first registration.
-        if (addedMiddleware.some((added) => added.integration === integration.name && added.entrypoint === entrypoint)) return;
+        if (dedupe && addedMiddleware.some((added) => added.integration === integration.name && added.entrypoint === entrypoint)) {
+          return;
+        }
         addedMiddleware.push({ integration: integration.name, entrypoint, order: entry.order ?? "post" });
       },
       addDevToolbarApp() {},
