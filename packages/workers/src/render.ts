@@ -33,7 +33,7 @@ import { attributeValue, htmlTags } from "./html-tags.ts";
 import { DEFAULT_ASSETS_INLINE_LIMIT } from "@pletivo/core/assets-inline";
 import { buildInlinesStylesheet, finalizeHtml, pageCss } from "./page-css.ts";
 import { pageStylesheet, parentDir } from "./project-css.ts";
-import { projectBytes, type CssAssetLink, type ReadProjectBytes } from "./css-assets.ts";
+import { projectBytes, rewriteCssAssets, type CssAssetLink, type ReadProjectBytes } from "./css-assets.ts";
 import type { TailwindStylesheets } from "./tailwind.ts";
 import type { TailwindIsolateHost } from "./tailwind-isolate.ts";
 import { createIsolateMdxCompiler } from "./mdx-isolate.ts";
@@ -525,11 +525,19 @@ export async function renderPage(options: RenderPageOptions): Promise<RenderedPa
     currentLocale,
     options,
   });
+  const readBytes = projectBytes(files, options.readBytes);
+  const assetsInlineLimit = config?.assetsInlineLimit ?? DEFAULT_ASSETS_INLINE_LIMIT;
+  const componentCssAssets = new Map<string, CssAssetLink>();
   const css = pageCss({
     entry: projectModuleId(file),
     graph: project.styleGraph,
     html: rendered.html,
     renderedModules: new Set(rendered.renderedModules),
+    // `pletivo build` rewrites a component `<style>` as unbundled source CSS: the page holds it, not a file beside the component.
+    rewriteUrls: (moduleId, blockCss) =>
+      moduleId.startsWith("project:")
+        ? rewriteCssAssets(moduleId.slice("project:".length), blockCss, readBytes, componentCssAssets, assetsInlineLimit, "as-written")
+        : blockCss,
   });
   // A `.tsx` `<style>` is page-global, so it goes after the component CSS, as on Bun.
   const styles = [css, rendered.tsxStyles.join("\n")].filter(Boolean).join("\n");
@@ -539,7 +547,7 @@ export async function renderPage(options: RenderPageOptions): Promise<RenderedPa
   const stylesheet = await timePhase("stylesheet", () => pageStylesheet({
     // `project.sources`: only the artifact-merged map holds `node_modules` stylesheets.
     files: project.sources,
-    readBytes: projectBytes(files, options.readBytes),
+    readBytes,
     islandStylesheets: islandStylesheetIds(options.artifact, rootDir),
     srcDir,
     rootDir,
@@ -550,7 +558,7 @@ export async function renderPage(options: RenderPageOptions): Promise<RenderedPa
     browserSources: [...scriptCandidateSources(project.scripts, files), ...islandSources],
     tailwind: options.tailwind,
     tailwindIsolate: tailwindIsolateHost(options),
-    assetsInlineLimit: config?.assetsInlineLimit ?? DEFAULT_ASSETS_INLINE_LIMIT,
+    assetsInlineLimit,
   }));
   const sheet = stylesheet?.css ?? "";
   return {
@@ -563,11 +571,18 @@ export async function renderPage(options: RenderPageOptions): Promise<RenderedPa
     file,
     bundleId: rendered.bundleId,
     assets: assetsOf(project.urlAssets),
-    cssAssets: stylesheet?.cssAssets ?? [],
+    cssAssets: uniqueCssAssets([...componentCssAssets.values(), ...(stylesheet?.cssAssets ?? [])]),
     scriptUrls: loadedScriptUrls(rendered.html, project.program.scripts),
     staleArtifactInputs: [],
     logs: rendered.logs,
   };
+}
+
+/** One entry per URL and path: two paths can share a URL. */
+function uniqueCssAssets(links: readonly CssAssetLink[]): CssAssetLink[] {
+  const unique = new Map<string, CssAssetLink>();
+  for (const link of links) unique.set(`${link.url}\n${link.path}`, link);
+  return [...unique.values()];
 }
 
 /** Just this page: `getStaticPaths` is in its import graph too. See docs/todos/023 §4. */

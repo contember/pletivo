@@ -6,6 +6,7 @@ import { getScssOutput } from "./scss";
 import { cssPreludeRules, type CssPreludeRule } from "@pletivo/core/css-imports";
 import { importOrderedCss, planJsImportedCss } from "./js-imported-css";
 import { minifyCss } from "./css-minify";
+import { rewriteSourceCssAssetUrls } from "./css-assets";
 import type { StylesheetInliner } from "./assets-inline";
 
 /**
@@ -184,7 +185,7 @@ async function concatSourceCss(srcPath: string, files: readonly string[]): Promi
 
   let charset: string | null = null;
   const hoisted: string[] = [];
-  const parts: string[] = [];
+  const parts: { file: string; body: string }[] = [];
   const emitted = new Set<string>();
   const emit = (file: string): void => {
     if (emitted.has(file)) return;
@@ -201,12 +202,16 @@ async function concatSourceCss(srcPath: string, files: readonly string[]): Promi
       else hoisted.push(source.slice(rule.start, rule.end));
     }
     body += source.slice(from);
-    parts.push(`/* ${path.relative(srcPath, file)} */\n${body}`);
+    parts.push({ file, body });
   };
   for (const file of [...unreached, ...reached]) emit(file);
   // Files only an `@import` cycle reaches, which no emitted file starts.
   for (const file of files) emit(file);
-  return [...(charset === null ? [] : [charset]), ...hoisted, ...parts].join("\n\n");
+  const bodies: string[] = [];
+  for (const { file, body } of parts) {
+    bodies.push(`/* ${path.relative(srcPath, file)} */\n${await rewriteSourceCssAssetUrls(file, body)}`);
+  }
+  return [...(charset === null ? [] : [charset]), ...hoisted, ...bodies].join("\n\n");
 }
 
 /** The fallback file an unconditional relative `@import` names; null for a URL, a package, or a missing file. */
@@ -264,7 +269,7 @@ interface TailwindCompileResult {
 interface TailwindNode {
   compile(
     source: string,
-    opts: { base: string; from?: string; onDependency: (path: string) => void },
+    opts: { base: string; from?: string; onDependency: (path: string) => void; shouldRewriteUrls?: boolean },
   ): Promise<TailwindCompileResult>;
 }
 interface TailwindOxide {
@@ -289,10 +294,12 @@ async function compileTailwind(
   const { Scanner } = (await import(oxidePath)) as TailwindOxide;
 
   const base = path.dirname(entry.path);
+  // Tailwind makes an imported sheet's relative `url()`s relative to the entry, which the output is rewritten against.
   const result = await compile(entry.source, {
     base,
     from: entry.path,
     onDependency,
+    shouldRewriteUrls: true,
   });
 
   // Combine `root` (auto-detected content root) with explicit @source
@@ -316,5 +323,5 @@ async function compileTailwind(
   const scanner = new Scanner({ sources: scannerSources });
   const candidates = scanner.scan();
 
-  return result.build(candidates);
+  return await rewriteSourceCssAssetUrls(entry.path, result.build(candidates));
 }

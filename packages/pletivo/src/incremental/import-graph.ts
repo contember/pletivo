@@ -1,6 +1,7 @@
 import path from "node:path";
 import fs from "node:fs/promises";
 import { transform as astroTransform } from "@astrojs/compiler";
+import { relativeCssAssetRefs, splitCssAssetRef } from "@pletivo/core/css-asset-urls";
 import { offeredSuffix, type FrameworkCompiler } from "@pletivo/core/framework-compile/types";
 import { compileMdModule } from "../md-plugin";
 
@@ -109,6 +110,8 @@ async function scanImportsOf(file: string): Promise<Set<string>> {
 	const ext = path.extname(file).toLowerCase();
 	let scanSource = source;
 	let scanExt = ext;
+	/** Files the module's own CSS names through `url()`: an `.astro` `<style>` lands in the cached page. */
+	let cssAssets: string[] = [];
 
 	if (ext === ".astro") {
 		try {
@@ -123,6 +126,7 @@ async function scanImportsOf(file: string): Promise<Set<string>> {
 					: `import ${JSON.stringify(script.src)};`
 			);
 			scanSource = [result.code, ...scriptSources].join("\n");
+			cssAssets = result.css.flatMap((css) => cssAssetFiles(css, file));
 		} catch {
 			// If the compiler can't parse the file (mid-edit, syntax
 			// error, etc.) we drop dep tracking for it — the cache
@@ -170,11 +174,28 @@ async function scanImportsOf(file: string): Promise<Set<string>> {
 	}
 
 	const out = new Set<string>();
+	for (const asset of cssAssets) {
+		if (await isFile(asset)) out.add(asset);
+	}
 	for (const { path: spec } of raw) {
 		const resolved = await resolveSpecifier(spec, file);
 		if (resolved) out.add(resolved);
 	}
 	return out;
+}
+
+/** The project files a stylesheet's relative `url()`s name, resolved against `file`. */
+function cssAssetFiles(css: string, file: string): string[] {
+	const files: string[] = [];
+	for (const raw of relativeCssAssetRefs(css)) {
+		try {
+			const resolved = path.resolve(path.dirname(file), splitCssAssetRef(raw).file);
+			if (!resolved.includes("/node_modules/") && (!projectRoot || resolved.startsWith(projectRoot))) files.push(resolved);
+		} catch {
+			// A `%` escape that does not decode names no file; the rewrite leaves it as written too.
+		}
+	}
+	return files;
 }
 
 /** The server module a framework compiler makes of `file`, or null when none is offered it. */

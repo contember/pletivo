@@ -6,6 +6,7 @@ import {
   pageStylesheet,
   type PageStylesheetOptions,
 } from "../src/project-css.ts";
+import { md5Hex } from "@pletivo/core/md5";
 import { tailwindDir, tailwindStylesheets } from "./tailwind-sources.ts";
 
 const PAGE = "project:src/pages/index.astro";
@@ -166,6 +167,28 @@ describe("pageStylesheet canonical graph", () => {
     );
   });
 
+  test("rewrites a source sheet's relative url() against the sheet, and leaves one naming no file", async () => {
+    // `pletivo build` emits a sheet under srcDir unbundled into a page or `/assets/`, never beside the sheet.
+    const source = "project:src/styles/site.css";
+    const big = `<svg>${"x".repeat(5000)}</svg>`;
+    const stylesheet = await pageStylesheet(options(
+      {
+        "src/styles/site.css": ".big { background: url(./img/big.svg); }\n.small { background: url(./img/small.svg); }\n.gone { background: url(./img/gone.png); }",
+        "src/styles/img/big.svg": big,
+        "src/styles/img/small.svg": "<svg/>",
+      },
+      graph([PAGE, source], [], [{ importer: PAGE, target: source }]),
+    ));
+    const url = `/assets/big.${md5Hex(new TextEncoder().encode(big)).slice(0, 8)}.svg`;
+    expect(stylesheet?.css).toBe(
+      "/* styles/site.css */\n" +
+        `.big { background: url("${url}"); }\n` +
+        `.small { background: url("data:image/svg+xml;base64,${btoa("<svg/>")}"); }\n` +
+        ".gone { background: url(./img/gone.png); }",
+    );
+    expect(stylesheet?.cssAssets.map((link) => [link.url, link.path])).toEqual([[url, "src/styles/img/big.svg"]]);
+  });
+
   test("keeps CSS modules absent instead of inventing a shim", async () => {
     const moduleCss = "project:src/Card.module.css";
     expect(await pageStylesheet(options(
@@ -214,6 +237,22 @@ describe.skipIf(tailwindDir() === null)("pageStylesheet Tailwind closure", () =>
     expect(css).toContain(".p-special");
     expect(css).not.toContain("/* npm:tailwindcss/root */");
     expect(css).not.toContain("/* styles/tokens.css */");
+  });
+
+  test("rewrites each closure sheet's relative url() against that sheet, as the build has Tailwind rebase them", async () => {
+    const production = await productionTailwindGraph();
+    production.files["src/styles/global.css"] += "\n.entry-bg { background: url(./img/a.svg); }";
+    production.files["src/styles/tokens.css"] += "\n.dep-bg { background: url(../icons/b.svg#i); }";
+    production.files["src/styles/img/a.svg"] = "<svg>a</svg>";
+    production.files["src/icons/b.svg"] = "<svg>b</svg>";
+    const stylesheet = await pageStylesheet({
+      ...options(production.files, production.graph),
+      tailwind: await tailwindStylesheets(),
+    });
+    const b = `/assets/b.${md5Hex(new TextEncoder().encode("<svg>b</svg>")).slice(0, 8)}.svg`;
+    expect(stylesheet?.css).toContain(`background: url("data:image/svg+xml;base64,${btoa("<svg>a</svg>")}")`);
+    expect(stylesheet?.css).toContain(`background: url("${b}#i")`);
+    expect(stylesheet?.cssAssets.map((link) => [link.url, link.path])).toEqual([[b, "src/icons/b.svg"]]);
   });
 
   test("replaces the consumed closure at its canonical before/after position", async () => {

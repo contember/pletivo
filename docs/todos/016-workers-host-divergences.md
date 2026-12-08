@@ -361,8 +361,15 @@ rule are shared through `@pletivo/core/css-asset-urls`. The target is read on ev
 render, so an edit names a new file. A missing target fails the page, as it fails the
 build. Not covered: a
 `url()` in a package sheet the artifact vendored (its target is not in the project), and
-a base path other than `/`. On both hosts a sheet under `srcDir` and an `.astro`
-`<style>` keep their relative `url()` and `@import` as written. A `url()` inside a comment
+a base path other than `/`. CSS the build emits unbundled (a sheet under `srcDir`, the
+Tailwind entry's closure, an `.astro` `<style>`) keeps its `@import`s, but both hosts
+rewrite its relative `url()`s the same way, as Vite does: it lands in a page or under
+`/assets/`, never beside its source. There a target that names no file, or whose `%`
+escapes do not decode, stays as written, as Vite leaves it; it does not fail. An `@import
+url(…)` is never an asset. One spelling differs: in a sheet the Tailwind entry imports,
+an unresolved target is rebased onto the entry by `@tailwindcss/node` in the build and
+kept as written here; and a package sheet in that closure keeps its relative `url()`s
+here, while the build rewrites them. A `url()` inside a comment
 or a string is left alone, as Bun leaves it. A small `.xml`, `.json`, `.js`, `.html` or
 `.md` target fails `Bun.build` ("Cannot import a … file into a CSS file"), but is inlined
 here as an `application/octet-stream` `data:` URI.

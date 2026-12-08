@@ -300,6 +300,19 @@ describe("byte parity with pletivo build", () => {
     60_000,
   );
 
+  test(
+    "a source sheet's and a component <style>'s relative url() name the same files as the build",
+    async () => {
+      // Under srcDir, two levels above the page: the build rewrites both, and this host serves what it wrote.
+      const { ok, output } = await localParity("tests/fixture-astro-css-relative-url");
+      expect(output).toContain("1/1 byte-identical");
+      expect(output).toMatch(/= \/assets\/big\.[0-9a-f]{8}\.svg \(5084 B\)/);
+      expect(output).toMatch(/= \/assets\/icons\.[0-9a-f]{8}\.svg \(88 B\)/);
+      expect(ok).toBe(true);
+    },
+    60_000,
+  );
+
   test.skipIf(!HAS_TAILWIND)(
     "the Tailwind fixture agrees on every byte except how the CSS is delivered",
     async () => {

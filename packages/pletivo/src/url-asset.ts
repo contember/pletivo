@@ -33,6 +33,11 @@ export function clearUrlAssets(): void {
   registry.clear();
 }
 
+/** Where the dev server serves a source file as it is on disk (`/@asset/`). */
+export function devAssetUrl(fsPath: string): string {
+  return withBase(`/@asset/${path.basename(fsPath)}?f=${fsPath}`);
+}
+
 /**
  * Register a `?url`-imported file and return the public URL string it resolves
  * to. Dev serves the original file from `/@asset/?f=<path>`; build content-hashes
@@ -41,9 +46,7 @@ export function clearUrlAssets(): void {
 export async function registerUrlAsset(fsPath: string): Promise<string> {
   recordRuntimeDep(fsPath);
 
-  if (mode === "dev") {
-    return withBase(`/@asset/${path.basename(fsPath)}?f=${fsPath}`);
-  }
+  if (mode === "dev") return devAssetUrl(fsPath);
 
   const buffer = await Bun.file(fsPath).arrayBuffer();
   const hasher = new Bun.CryptoHasher("md5");

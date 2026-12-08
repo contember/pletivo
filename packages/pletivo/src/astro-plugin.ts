@@ -32,6 +32,7 @@ import type { AstroConfig } from "@pletivo/core/astro-host/types";
 import { envModuleSource, parseEnvConfig, type EnvField } from "./astro-env";
 import { substituteImportMetaEnv } from "./import-meta-env";
 import { collectCssSideEffectImports } from "./js-imported-css";
+import { rewriteSourceCssAssetUrls } from "./css-assets";
 import { assertRenderableImports } from "./framework-components";
 import { materializeViteVirtualImports } from "./astro-host/vite-plugins";
 import { setScriptUrlResolver } from "@pletivo/runtime/script-registry";
@@ -480,7 +481,12 @@ export async function registerAstroPlugin(): Promise<void> {
           const scope = (result as unknown as { scope?: string }).scope ?? "";
           const { blocks } = await classifyCompilerCss(result.css, source);
           if (blocks.length > 0) {
-            astroCssMap.set(rel, { scope, blocks });
+            // The CSS lands in the page, not beside the component, so a relative `url()` must not stay relative.
+            const rewritten: AstroStyleBlock[] = [];
+            for (const block of blocks) {
+              rewritten.push({ global: block.global, css: await rewriteSourceCssAssetUrls(cleanPath, block.css) });
+            }
+            astroCssMap.set(rel, { scope, blocks: rewritten });
           }
         }
 

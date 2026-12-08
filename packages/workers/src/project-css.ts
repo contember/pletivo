@@ -83,12 +83,13 @@ export async function pageStylesheet(options: PageStylesheetOptions): Promise<Pa
     for (const candidate of extractCandidates(source)) candidates.add(candidate);
   }
 
+  const styleTargets = adjacency(edgesOfKind(options.styleGraph, "style"));
   const compilation = await compileEntry(options, {
     entry: entry.moduleId,
-    files: options.files,
+    files: withCssAssetUrls(options.files, stylesheetClosure(entry.moduleId, styleTargets), options, emitted),
     stylesheets: options.tailwind,
     candidates: [...candidates],
-    styleTargets: adjacency(edgesOfKind(options.styleGraph, "style")),
+    styleTargets,
     embeddedTargets: embeddedTargets(options.styleGraph, options.files, options.tailwind),
   });
   const consumed = new Set(compilation.consumedStylesheets);
@@ -151,6 +152,32 @@ async function loadTailwind(): Promise<TailwindModule> {
 /** The compile walk records every rule of the closure, so Tailwind reached this one through `@reference`. */
 async function unrecordedTailwindModule(specifier: string, stylesheet: ModuleId, hint: "plugin" | "config"): Promise<never> {
   throw new Error(unreachableTailwindModule(hint, specifier, stylesheet));
+}
+
+/**
+ * `files` with the relative `url()`s of each project stylesheet in `closure` rewritten against
+ * its own path, which Tailwind then leaves alone. `pletivo build` has Tailwind rebase them onto
+ * the entry and rewrites its output: the same file and URL wherever the target exists.
+ */
+function withCssAssetUrls(
+  files: ProjectFiles,
+  closure: ReadonlySet<ModuleId>,
+  options: EmitOptions,
+  emitted: Map<string, CssAssetLink>,
+): ProjectFiles {
+  const stylesheets = new Set<string>();
+  for (const moduleId of closure) {
+    if (moduleId.startsWith("project:")) stylesheets.add(moduleId.slice("project:".length));
+  }
+  return {
+    keys: () => files.keys(),
+    has: (path) => files.has(path),
+    get: (path) => {
+      const text = files.get(path);
+      if (text === undefined || !stylesheets.has(path)) return text;
+      return rewriteCssAssets(path, text, options.readBytes, emitted, options.assetsInlineLimit, "as-written");
+    },
+  };
 }
 
 /** The entry and every stylesheet its `@import`s reach. */
@@ -247,14 +274,17 @@ function emitStylesheets(
 /**
  * What `pletivo build` emits for one stylesheet. It bundles one outside `srcDir`, or a
  * compiled component's, through Bun: the `@import`s are resolved, here already emitted as
- * graph nodes, and the relative `url()`s rewritten. One under `srcDir` it emits as written.
+ * graph nodes, and the relative `url()`s rewritten. One under `srcDir` it emits with its
+ * `@import`s as written, and its `url()`s rewritten where they name a file.
  */
 function stylesheetText(stylesheet: StylesheetSource, options: EmitOptions, emitted: Map<string, CssAssetLink>): string {
   const { moduleId, content } = stylesheet;
   if (!moduleId.startsWith("project:")) return withoutCssImports(content);
   const file = moduleId.slice("project:".length);
-  if (!options.islandStylesheets.has(moduleId) && file.startsWith(withSlash(options.srcDir))) return content;
-  return rewriteCssAssets(file, withoutCssImports(content), options.readBytes, emitted, options.assetsInlineLimit);
+  if (!options.islandStylesheets.has(moduleId) && file.startsWith(withSlash(options.srcDir))) {
+    return rewriteCssAssets(file, content, options.readBytes, emitted, options.assetsInlineLimit, "as-written");
+  }
+  return rewriteCssAssets(file, withoutCssImports(content), options.readBytes, emitted, options.assetsInlineLimit, "fail");
 }
 
 function labelFor(
