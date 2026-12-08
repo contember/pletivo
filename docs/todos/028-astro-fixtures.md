@@ -1,7 +1,7 @@
 # 028 — Astro's own test fixtures, built by pletivo
 
 **Priority:** S-tier
-**Status:** open; 106 of 202 pass (41 at baseline); what is left is ranked below
+**Status:** open; 108 of 202 pass (41 at baseline); what is left is ranked below
 **Area:** Astro compatibility, measured
 
 `tests/astro-fixtures/run.ts` copies a fixed subset of the fixtures in
@@ -101,7 +101,9 @@ first showed it passing; it may also have needed earlier gaps.
 
 Gaps 35–36 were measured with `--only` on the three `core-image-svg*` fixtures; the
 totals above are from the last full run.
+| 39–40 | `import.meta.glob` on both hosts, in `.astro`, TypeScript/JavaScript, `.mdx` and framework-compiled modules, from one core transform; `Astro.glob` rewritten as Astro does and loaded by the runtime shim | 2: css-dangling-references, glob-pages-css | 4 error → fail: astro-global, astro-markdown-frontmatter-injection, astro-scripts, debug-component; alias-tsconfig now names its alias pattern |
 Gaps 37–38 were measured with `--only` on the seven `legacy.collections` fixtures.
+Gaps 39–40 were measured with `--only` on the eight fixtures of the former `import.meta.glob` area.
 
 ## What is left
 
@@ -114,7 +116,7 @@ have more than one gap, so closing one does not always make it pass.
 | The image pipeline | 13: astro-assets, astro-assets-dir, core-image-base, core-image-data-url, core-image-fs-config, core-image-infersize, core-image-layout, core-image-remark-imgattr, core-image-svg, core-image-svg-optimized, core-image-unconventional-settings, markdown, passthrough-image-service | feature, [002](002-image-optimization.md) | Astro's file names and hashes, `srcset`, `layout`, SVGO for SVG components (`experimental.svgo`), AVIF input, `inferRemoteSize`, images in Markdown |
 | Which CSS a page gets | 12: alias-tsconfig-baseurl-only, astro-client-only, astro-css-bundling, astro-partial-html, content, content-collections-base, css-double-bundle, css-import-as-inline, css-order-dynamic-import, css-order-import, hoisted-imports, page-level-styles | decision, [014](014-astro-css-cascade-order.md), [019](019-css-chunking.md) | pletivo ships every `src/**/*.css` to every page, unimported files too, and always inlines a page's `.astro` CSS. An `@import` in a `<style>` is inlined and scoped as Astro does it; astro-css-bundling now differs only by the unimported `src/css` files every page gets |
 | Middleware | 10: custom-404-loop-case-4, i18n-routing-manual, i18n-routing-manual-with-default-middleware, middleware-no-user-middleware, middleware-sequence-rewrite, middleware-ssg, redirects, reroute, rewrite-custom-404, rewrite-dynamic-routing | feature, no todo yet | pletivo does not run `src/middleware` or `addMiddleware()` in a static build: the Bun host warns by name, `prepare` refuses by name |
-| `import.meta.glob` and `Astro.glob` | 8: alias-tsconfig, astro-global, astro-markdown-frontmatter-injection, astro-scripts, css-dangling-references, debug-component, glob-pages-css, static-build | decision, [016](016-workers-host-divergences.md) | the Workers host has the transform (`packages/workers/src/compile/import-meta-glob.ts`); the Bun host needs it too, either moved to core or forked |
+| After `import.meta.glob` | 6: alias-tsconfig, astro-global, astro-markdown-frontmatter-injection, astro-scripts, debug-component, static-build | mixed | Both hosts expand `import.meta.glob` and `Astro.glob` now (gaps 39–40); these fixtures differ further on. alias-tsconfig: a glob pattern through a tsconfig alias, which neither host resolves. astro-global: `.markdown`/`.mdown`/`.mkdn` pages are not routes. astro-markdown-frontmatter-injection: frontmatter a remark plugin injects. astro-scripts: script hoisting. debug-component: an empty page. static-build: a `.module.scss` default export |
 | Endpoints and mixed params | 6: api-routes, data-collections, data-collections-schema, legacy-data-collections, reuse-injected-entrypoint, routing-priority | feature, [012](012-endpoint-routes.md) | A route segment that mixes a param with text (`[id].json`, `[lang]-[v]`): the router's segment model has one kind per segment, and about 30 places read it, the Workers host's included. Also endpoint routes with `getStaticPaths`, injected routes reused with different params |
 | `legacy.collections` | 5: content-collections, css-inline-stylesheets, css-inline-stylesheets-2, css-inline-stylesheets-3, legacy-content-collections | decision, [006](006-content-layer-custom-loaders.md) | A legacy `.md` entry's `layout:` (needs a host seam: core cannot import the layout), Astro's slugged ids, and a legacy entry's shape (Astro's carries `collection`, pletivo's `body` and `_filePath`). Unknown collections and config-less data folders now behave as Astro's (gaps 37–38) |
 | Fonts and CSP | 5: css-assets, csp, csp-fonts, fonts, fontsource-package | feature | `astro:assets` `Font`, `Astro.csp`, font files from packages |
@@ -130,7 +132,7 @@ table is in this file's history.
 |---|---|---|---|---|
 | 0-css | error |  |  | error: Cannot compile Vue component <work>/fixtures/0-css/src/components/VueModules.vue: |
 | alias | error |  |  | error: Cannot find package 'component:Client.svelte' from '<work>/fixtures/alias/src/pages/index.astro' |
-| alias-tsconfig | error |  |  | TypeError: import.meta.glob is not a function. (In 'import.meta.glob("@components/glob/*.js")', 'import.meta.glob' is undefined) |
+| alias-tsconfig | error |  |  | ImportMetaGlobError: src/pages/index.astro: import.meta.glob pattern "@components/glob/*.js" must start with "/", "./" or "../" |
 | alias-tsconfig-baseurl-only | fail | 1/1 | 0/1 | index.html: `#style-red{color:red}` vs `@import"styles/extra.css":` |
 | alias-tsconfig-no-baseurl | error |  |  | error: Cannot find module '@hello/world' from '<work>/fixtures/alias-tsconfig-no-baseurl/src/pages/index.astro' |
 | api-routes | fail | 1/3 +1 | 0/0 | missing context/data/one.json, context/data/two.json; extra context/data/[param].json; binary.dat: `1 bytes` vs `3 bytes` |
@@ -157,11 +159,11 @@ table is in this file's history.
 | astro-external-files | **pass** | 2/2 | 1/1 |  |
 | astro-fallback | **pass** | 1/1 | 1/1 |  |
 | astro-generator | fail | 1/1 | 0/1 | index.html: `…<a href="https://astro.build">Astro v5.16.11</a>` vs `…<a href="https://astro.build">pletivo</a>` |
-| astro-global | error |  |  | TypeError: Astro.glob is not a function. (In 'Astro.glob("../post/*.md")', 'Astro.glob' is undefined) |
+| astro-global | fail | 9/14 | 3/14 | missing post/post-4/index.html, post/post-5/index.html, post/post-6/index.html (+2); about/index.html: `…"pattern">Astro route pattern: /about</p>` vs `…"patter… |
 | astro-head | **pass** | 1/1 | 1/1 |  |
 | astro-manifest | **pass** | 2/2 | 2/2 |  |
 | astro-markdown | fail | 8/8 | 5/5 | raw-content.json: `…content look right!\n","url":"data:text/markdown;base64,IyBCYXNpYyBwYWdlCgpMZXR` vs `…content look right!\n","url":"/_astro/basic.ad34869d.m… |
-| astro-markdown-frontmatter-injection | error |  |  | TypeError: import.meta.glob is not a function. (In 'import.meta.glob("./*.md", { eager: !0 })', 'import.meta.glob' is undefined) |
+| astro-markdown-frontmatter-injection | fail | 3/3 | 2/2 | glob.json: `… description","title":"Page 1","injectedReadingTime":{"text":"1 min read","minu` vs `… description","title":"Page 1"},{"description":"Processed by … |
 | astro-markdown-plugins | **pass** | 3/3 | 3/3 |  |
 | astro-markdown-remarkRehype | **pass** | 1/1 | 1/1 |  |
 | astro-markdown-url | **pass** | 2/2 | 2/2 |  |
@@ -172,7 +174,7 @@ table is in this file's history.
 | astro-partial-html | fail | 4/4 | 2/4 | jsx/index.html: `<style>` vs `<end>` |
 | astro-public | **pass** | 4/4 | 1/1 |  |
 | astro-response | **pass** | 1/1 | 1/1 |  |
-| astro-scripts | error |  |  | TypeError: Astro.glob is not a function. (In 'Astro.glob("/src/components/Glob/*")', 'Astro.glob' is undefined) |
+| astro-scripts | fail | 11/11 | 0/8 | external-no-hoist-classic/index.html: `<script src="data:text/javascript;base64,Y29uc29sZS5sb2coJ25vIGhvaXN0IG5vbm1vZHV` vs `<script src="/[bundle]/1.js">` |
 | astro-slot-with-client | fail | 1/1 | 0/1 | index.html: `<script>(()=>{var e=async t=>{await(await t())()};(self.Astro\|\|(self.Astro={})).` vs `<section>` |
 | astro-slots-nested | **pass** | 3/3 | 3/3 |  |
 | before-hydration | **pass** | 1/1 | 1/1 |  |
@@ -204,7 +206,7 @@ table is in this file's history.
 | csp | error |  |  | TypeError: undefined is not an object (evaluating 'Astro.csp.insertScriptResource') |
 | csp-fonts | error |  |  | SyntaxError: Export named 'Font' not found in module 'astro:assets'. |
 | css-assets | fail | 2/2 | 0/2 | one/index.html: `…300;font-display:swap;src:url(data:font/woff2;base64,SFRUUC8yIDIwMCANCmRhdGU6IF` vs `…300;font-display:swap;src:url(@test/astro-font-awesome-p… |
-| css-dangling-references | error |  |  | TypeError: import.meta.glob is not a function. (In 'import.meta.glob("./*.svelte")', 'import.meta.glob' is undefined) |
+| css-dangling-references | **pass** | 2/2 | 2/2 |  |
 | css-double-bundle | fail | 1/1 | 0/1 | index.html: `<script type="module" src="/[bundle]/1.js">` vs `</body>` |
 | css-import-as-inline | fail | 1/1 | 0/1 | index.html: `html{background-color:#f6f6f6;font-family:system-ui,sans-serif}` vs `body{background:tomato}` |
 | css-inline-stylesheets | fail | 1/1 | 0/1 | index.html: `<html lang="en">` vs `<p>` |
@@ -225,7 +227,7 @@ table is in this file's history.
 | custom-404-md | **pass** | 2/2 | 2/2 |  |
 | data-collections | fail | 3/9 +2 | 0/0 | missing authors/Ben Holmes.json, authors/Fred K Schott.json, authors/Nate Moore.json (+3); extra authors/[id].json, translations/[lang].json; authors/all.json: … |
 | data-collections-schema | fail | 3/9 +2 | 0/0 | missing authors/Ben Holmes.json, authors/Fred K Schott.json, authors/Nate Moore.json (+3); extra authors/[id].json, translations/[lang].json; authors/all.json: … |
-| debug-component | error |  |  | TypeError: Astro.glob is not a function. (In 'Astro.glob("../../data/posts/*.md")', 'Astro.glob' is undefined) |
+| debug-component | fail | 1/2 | 1/2 | missing index.html |
 | dynamic-route-build-file | **pass** | 3/3 | 3/3 |  |
 | dynamic-route-collision | fail | 9/9 | 7/9 | blog/index.html: `<title>Rest Blog</title>` vs `<title>Dynamic Blog</title>` |
 | entry-file-names | fail | 1/3 | 0/1 | missing assets/js/Hello.js, assets/js/client.js; index.html: `…d uid="7Hdzi" component-url="/assets/js/Hello.js" component-export="default" re` vs `…d uid="7Hdz… |
@@ -234,7 +236,7 @@ table is in this file's history.
 | fonts | error |  |  | SyntaxError: Export named 'Font' not found in module 'astro:assets'. |
 | fontsource-package | fail | 1/1 +14 | 0/1 | extra assets/monofett-latin-400-normal.7c6d572a.woff, assets/monofett-latin-400-normal.e9b88a97.woff2, assets/monofett-latin-ext-400-normal.3d7158b6.woff2 (+11)… |
 | get-static-paths-pages | fail | 5/5 | 2/5 | archive/news/july-2024/2/index.html: `<p id="slug">news</p>` vs `<p id="slug">news/july-2024</p>` |
-| glob-pages-css | error |  |  | TypeError: Astro.glob is not a function. (In 'Astro.glob("../pages/**/*.astro")', 'Astro.glob' is undefined) |
+| glob-pages-css | **pass** | 2/2 | 2/2 |  |
 | head-injection | **pass** | 6/6 | 6/6 |  |
 | hoisted-imports | fail | 8/8 | 2/8 | all/index.html: `<end>` vs `<style>` |
 | html-component | **pass** | 1/1 | 1/1 |  |
@@ -315,7 +317,7 @@ table is in this file's history.
 | ssr-response | **pass** | 6/6 | 6/6 |  |
 | ssr-script | **pass** | 1/1 | 1/1 |  |
 | ssr-scripts | **pass** | 1/1 | 1/1 |  |
-| static-build | error |  |  | TypeError: import.meta.glob is not a function. (In 'import.meta.glob("./posts/**/*.md")', 'import.meta.glob' is undefined) |
+| static-build | error |  |  | SyntaxError: Missing 'default' export in module '<work>/fixtures/static-build/src/components/Nav/styles.module.scss'. |
 | static-build-code-component | **pass** | 1/1 | 1/1 |  |
 | static-build-dir | **pass** | 1/1 | 1/1 |  |
 | static-build-page-url-format | **pass** | 2/2 | 2/2 |  |
