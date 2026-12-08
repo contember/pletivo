@@ -1,0 +1,4 @@
+---
+---
+<!-- The glob sits in the template, below an empty frontmatter: prepare must read the compiled page. -->
+<html><head><title>Tiles</title></head><body>{(await Astro.glob("../tiles/*.md")).map(({ Content }) => <Content />)}</body></html>

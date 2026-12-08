@@ -40,6 +40,8 @@ export interface ProjectImportSource {
   markdownLayout?: MarkdownLayoutImport;
   /** The JavaScript an `.mdx` file compiles to, whose imports are the file's. */
   compiled?: string;
+  /** The module an `.astro` file compiles to: a glob may sit in its template, below the frontmatter. */
+  astroModule?: string;
   /** What the file's `import.meta.glob` and `Astro.glob` calls import, as the hosts expand them. */
   globSpecifiers?: readonly string[];
 }

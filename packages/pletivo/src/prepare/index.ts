@@ -285,6 +285,7 @@ async function readSources(root: string, srcDir: string): Promise<ProjectImportS
       ...(facts !== null && facts.scripts.length > 0 ? { scripts: facts.scripts } : {}),
       ...(facts !== null && facts.hydrated.length > 0 ? { hydrated: facts.hydrated } : {}),
       ...(markdownLayout === null ? {} : { markdownLayout }),
+      ...(facts === null ? {} : { astroModule: facts.code }),
     });
   }
   return sources.sort((left, right) => compareStrings(left.id, right.id));
@@ -292,7 +293,7 @@ async function readSources(root: string, srcDir: string): Promise<ProjectImportS
 
 /** `source` with what its globs import, as the hosts expand them over the project's files. */
 function withGlobSpecifiers(projectRoot: string, source: ProjectImportSource): ProjectImportSource {
-  const code = source.compiled ?? importableSource(source.file, source.source);
+  const code = source.compiled ?? source.astroModule ?? importableSource(source.file, source.source);
   if (code === null) return source;
   const extension = path.extname(source.file);
   const loader = source.compiled !== undefined ? "js" : extension === ".tsx" || extension === ".jsx" ? "tsx" : "ts";
