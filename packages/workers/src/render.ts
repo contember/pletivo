@@ -1,7 +1,7 @@
 /**
  * Render one route of a virtual project to HTML inside a Cloudflare Worker.
- * `.md` renders here in the host; `.astro` / `.tsx` must execute, and workerd has no
- * `eval`, so they run in a Worker Loader isolate built from `compileProject`'s map.
+ * Every page (`.astro`, `.tsx`, `.md`, `.mdx`) must execute, and workerd has no `eval`,
+ * so it runs in a Worker Loader isolate built from `compileProject`'s map.
  *
  * A dynamic route renders in one isolate call (import, `getStaticPaths`, match,
  * render) because its props are not serializable and cannot leave the isolate.

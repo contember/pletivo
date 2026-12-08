@@ -419,9 +419,10 @@ and reverse it in the fallback that prepends. It also fixes an old asymmetry —
 `<link>` had no fallback at all, so a page with no `</head>` used to get its scoped
 rules and no stylesheet; both now follow the same head → body → prepend ladder.
 
-A `.md` page no longer compiles the project at all. `compileProject` used to run
-there for nothing but the shared stylesheet, and a markdown page has no JavaScript
-graph, so **the wasm compiler is out of every markdown render**.
+A `.md` page compiles as a module, as an `.astro` page does (PR #94): `compileProject`
+walks from the page to its `layout:` and what that imports, and the page renders in the
+isolate. The walk compiles only what the page reaches, so the wasm compiler runs for a
+markdown page only when its layout or something under it is an `.astro` file.
 
 **The hash is gone with the file, and the reason it was not a divergence is worth
 keeping.** It looked like one: `js-imported-css.ts:147` names the bundle with
