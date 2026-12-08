@@ -426,8 +426,10 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
         "Astro.rewrite() cannot be used if the request body has already been read. If you need to read the body, first clone the request.",
       );
     }
-    // As Astro's `copyRequest`: the rewriting request, body included, at the target's URL.
-    const targetRequest = payloadRequest ?? new Request(new URL(target, req.url), req);
+    // As Astro's `copyRequest`: the rewriting request, body included, at the target's URL under the base.
+    const targetUrl = new URL(target, req.url);
+    if (stripBase(targetUrl.pathname) === null) targetUrl.pathname = withBase(targetUrl.pathname);
+    const targetRequest = payloadRequest ?? new Request(targetUrl, req);
     const routePath = rewriteRoutePath(target);
     for (const route of routes) {
       const params = matchRoute(route, routePath);
@@ -549,8 +551,10 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       const astroCookies = rewrittenFrom?.cookies ?? new AstroCookies(request);
       const locals = rewrittenFrom?.locals ?? {};
       const clientAddress = rewrittenFrom?.clientAddress ?? clientAddressOf(request);
+      const requestUrl = new URL(request.url);
       const pageContext = {
-        url: new URL(pathname || "/", origin),
+        // The path as requested, base and trailing slash included, as Astro's.
+        url: new URL(requestUrl.pathname + requestUrl.search, origin),
         site: siteUrl,
         params,
         request,
@@ -574,7 +578,14 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       const onRequest = rewrittenFrom?.withoutMiddleware
         ? null
         : await loadProjectMiddleware(projectRoot, config.srcDir, astroHost?.addedMiddleware ?? null, getDevVersion());
-      if (onRequest === null) return await renderBody();
+      if (onRequest === null) {
+        const outcome = await renderBody();
+        // The target of a middleware's `next(payload)`: a page's response, as the middleware sees Astro's.
+        if (!rewrittenFrom?.withoutMiddleware || outcome === null || !outcome.ok) return outcome;
+        return "raw" in outcome
+          ? { ok: true, raw: pageRouteResponse(outcome.raw, routePathOf(route), false) }
+          : { ...outcome, served: pageRouteResponse(htmlOutcomeResponse(outcome), routePathOf(route), true) };
+      }
       // The page's own render is the last `next()`; kept, so a page the middleware passes through
       // is served as one (error snapshots included), not as an opaque Response.
       const page: { outcome?: RenderOutcome; response?: Response } = {};

@@ -390,7 +390,8 @@ export function resolveFallbackRoute(
     // (`src/pages/start.astro` → `/start`). The first one that
     // findRoute accepts AND resolves back to the source locale wins.
     const isDefault = sourceLocale.code === i18n.defaultLocale.code;
-    const allowUnprefixed = isDefault && !i18n.routing.prefixDefaultLocale;
+    // Under manual routing a page without a locale segment is no source, as in the build.
+    const allowUnprefixed = isDefault && !i18n.routing.prefixDefaultLocale && !i18n.routing.manual;
 
     const candidatePathnames: string[] = [];
     // Prefixed candidate — always try it first so subdir conventions

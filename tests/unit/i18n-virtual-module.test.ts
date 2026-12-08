@@ -20,7 +20,7 @@ import {
   toPaths,
 } from "@pletivo/core/i18n/virtual-module";
 import { createMiddlewareContext } from "@pletivo/runtime/middleware";
-import { ROUTE_TYPE_HEADER } from "@pletivo/runtime/route-headers";
+import { REROUTE_DIRECTIVE_HEADER, ROUTE_TYPE_HEADER } from "@pletivo/runtime/route-headers";
 
 describe("astro:i18n virtual module", () => {
   beforeEach(() => {
@@ -121,9 +121,10 @@ describe("astro:i18n virtual module", () => {
   });
 
   describe("manual routing", () => {
+    const locales: Array<string | { path: string; codes: string[] }> = ["en", "pt_BR", { path: "spanish", codes: ["es", "es-ar"] }];
     const manual = {
       defaultLocale: "en",
-      locales: ["en", "pt_BR", { path: "spanish", codes: ["es", "es-ar"] }],
+      locales,
       routing: "manual",
       fallback: { pt_BR: "en" },
     };
@@ -134,9 +135,22 @@ describe("astro:i18n virtual module", () => {
       expect(pathHasLocale("/spanish.html")).toBe(true);
       expect(pathHasLocale("/es/start")).toBe(false);
       expect(requestHasLocale(middlewareContext("/help"))).toBe(false);
-      expect(toCodes(manual.locales as never)).toEqual(["en", "pt_BR", "es"]);
-      expect(toPaths(manual.locales as never)).toEqual(["en", "pt_BR", "spanish"]);
+      expect(toCodes(locales)).toEqual(["en", "pt_BR", "es"]);
+      expect(toPaths(locales)).toEqual(["en", "pt_BR", "spanish"]);
       expect(normalizeTheLocale("pt_BR")).toBe("pt-br");
+    });
+
+    test("the base is slashed by trailingSlash, as Astro's config leaves it", () => {
+      setI18nRuntimeState(resolveI18nConfig(manual)!, "/docs/", undefined, { trailingSlash: "never", format: "directory" });
+      expect(notFound(middlewareContext("/docs"))).toBeUndefined();
+      setI18nRuntimeState(resolveI18nConfig(manual)!, "/docs", undefined, { trailingSlash: "always", format: "directory" });
+      expect(notFound(middlewareContext("/docs/"))).toBeUndefined();
+    });
+
+    test("notFound lets an error page's response through when there is no fallback", () => {
+      setI18nRuntimeState(resolveI18nConfig({ ...manual, fallback: undefined })!, "/", undefined);
+      const errorPage = new Response("404 page", { status: 404, headers: { [REROUTE_DIRECTIVE_HEADER]: "no" } });
+      expect(notFound(middlewareContext("/help"), errorPage)).toBe(errorPage);
     });
 
     test("redirectToDefaultLocale follows the base and trailingSlash", () => {
@@ -187,6 +201,35 @@ describe("astro:i18n virtual module", () => {
       // Not a page: left alone.
       const endpoint = await handler(middlewareContext("/about"), () => Promise.resolve(new Response("data")));
       expect(endpoint?.status).toBe(200);
+      // Server islands are let through.
+      expect((await handler(middlewareContext("/_server-islands/x"), page))?.status).toBe(200);
+    });
+
+    test("middleware() without redirectToDefaultLocale leaves the root alone and 404s other unlocalized pages", async () => {
+      setI18nRuntimeState(resolveI18nConfig(manual)!, "/", undefined);
+      const handler = middleware({ prefixDefaultLocale: true });
+      const page = () => Promise.resolve(new Response("page", { headers: { [ROUTE_TYPE_HEADER]: "page" } }));
+      expect((await handler(middlewareContext("/"), page))?.status).toBe(200);
+      const unlocalized = await handler(middlewareContext("/about"), page);
+      expect({ status: unlocalized?.status, body: await unlocalized?.text() }).toEqual({ status: 404, body: "page" });
+    });
+
+    test("middleware() with the default locale unprefixed sets the unprefixed Location on its prefixed path, as Astro's", async () => {
+      setI18nRuntimeState(resolveI18nConfig(manual)!, "/", undefined);
+      const handler = middleware({});
+      const page = () => Promise.resolve(new Response("page", { headers: { [ROUTE_TYPE_HEADER]: "page" } }));
+      expect((await handler(middlewareContext("/about"), page))?.headers.get("location")).toBeNull();
+      // Astro's `notFound` finds the locale in the path and lets the page through, its `Location` set.
+      const prefixed = await handler(middlewareContext("/en/about"), page);
+      expect({ status: prefixed?.status, location: prefixed?.headers.get("location") }).toEqual({ status: 200, location: "/about" });
+    });
+
+    test("middleware() lets an error page through when there is no fallback", async () => {
+      setI18nRuntimeState(resolveI18nConfig({ ...manual, fallback: undefined })!, "/", undefined);
+      const handler = middleware({ prefixDefaultLocale: true });
+      const errorPage = () =>
+        Promise.resolve(new Response("404 page", { status: 404, headers: { [ROUTE_TYPE_HEADER]: "page", [REROUTE_DIRECTIVE_HEADER]: "no" } }));
+      expect(await (await handler(middlewareContext("/404"), errorPage))?.text()).toBe("404 page");
     });
   });
 });

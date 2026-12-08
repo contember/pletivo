@@ -75,7 +75,15 @@ export function setI18nRuntimeState(
   site: string | undefined,
   urlOptions: LocaleUrlOptions = {},
 ): void {
-  state = config ? { config, base, site, urlOptions } : null;
+  state = config ? { config, base: astroBase(base, urlOptions.trailingSlash), site, urlOptions } : null;
+}
+
+/** `base` as Astro's config schema leaves it, which its `astro:i18n` reads: slashed by `trailingSlash`. */
+function astroBase(base: string, trailingSlash: string | undefined): string {
+  const slashed = base.startsWith("/") ? base : `/${base}`;
+  if (trailingSlash === "never") return slashed.length > 1 ? slashed.replace(/\/+$/, "") || "/" : slashed;
+  if (trailingSlash === "always") return slashed.endsWith("/") ? slashed : `${slashed}/`;
+  return slashed;
 }
 
 /** For tests — reset to a clean slate. */
@@ -239,8 +247,8 @@ async function fallbackFor(
   const urlLocale = pathname
     .split("/")
     .find((segment) => config.rawLocales.some((locale) => (typeof locale === "string" ? locale : locale.path) === segment));
-  if (urlLocale === undefined || !(urlLocale in fallback)) return response;
-  const fallbackLocale = fallback[urlLocale]!;
+  const fallbackLocale = urlLocale === undefined || !Object.hasOwn(fallback, urlLocale) ? undefined : fallback[urlLocale];
+  if (urlLocale === undefined || fallbackLocale === undefined) return response;
   const pathFallbackLocale = pathOfLocale(fallbackLocale, config.rawLocales);
   let newPathname: string;
   if (pathFallbackLocale === config.rawDefaultLocale && routing.strategy === "pathname-prefix-other-locales") {
