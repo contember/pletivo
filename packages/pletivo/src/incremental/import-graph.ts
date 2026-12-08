@@ -220,16 +220,30 @@ async function resolveSpecifier(specifier: string, importer: string): Promise<st
 	}
 
 	if (!path.isAbsolute(candidate)) return null;
-	if (candidate.includes("/node_modules/")) return null;
-	if (projectRoot && !candidate.startsWith(projectRoot)) return null;
+	const resolved = await resolveFile(candidate, importerDir);
+	if (resolved === null) return null;
+	if (resolved.includes("/node_modules/")) return null;
+	if (projectRoot && !resolved.startsWith(projectRoot)) return null;
+	return resolved;
+}
 
-	// Like Bun: the file, then extensions, then a directory index
-	// (`./blocks` → `blocks.ts` beside `blocks/`).
+/**
+ * The file an absolute candidate names, as Bun resolves it: the file, then extensions (`.json`
+ * too), then a directory's package.json `main` or index (`./blocks` → `blocks.ts` beside
+ * `blocks/`). Bun's resolver knows JS, TS and JSON only; the extensions pletivo's loaders add
+ * are tried after it.
+ */
+async function resolveFile(candidate: string, importerDir: string): Promise<string | null> {
 	if (await isFile(candidate)) return candidate;
-	for (const ext of [".ts", ".tsx", ".js", ".jsx", ".astro", ".mjs", ".cjs", ".css", ".scss", ".sass"]) {
+	try {
+		return Bun.resolveSync(candidate, importerDir);
+	} catch {
+		// Not a module Bun resolves; a loader extension may still name it.
+	}
+	for (const ext of [".astro", ".css", ".scss", ".sass"]) {
 		if (await isFile(candidate + ext)) return candidate + ext;
 	}
-	for (const ext of ["/index.ts", "/index.tsx", "/index.js", "/index.jsx", "/index.css", "/index.scss", "/index.sass"]) {
+	for (const ext of ["/index.css", "/index.scss", "/index.sass"]) {
 		if (await isFile(candidate + ext)) return candidate + ext;
 	}
 	return null;

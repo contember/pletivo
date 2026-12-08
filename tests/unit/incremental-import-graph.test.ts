@@ -67,6 +67,29 @@ describe("collectStaticDeps", () => {
 		expect([...deps].sort()).toEqual([entry, index].sort());
 	});
 
+	it("resolves an extensionless import to a .json file, as Bun does", async () => {
+		const data = await write("data.json", `{"title":"x"}`);
+		const entry = await write("page.ts", `import data from "./data"; export const x = data;`);
+		const deps = await collectStaticDeps(entry);
+		expect([...deps].sort()).toEqual([entry, data].sort());
+	});
+
+	it("resolves a directory through its package.json main", async () => {
+		await write("lib/package.json", `{"main":"src/main.js"}`);
+		const main = await write("lib/src/main.js", `export const m = 1;`);
+		const entry = await write("page.ts", `import { m } from "./lib"; export const x = m;`);
+		const deps = await collectStaticDeps(entry);
+		expect([...deps].sort()).toEqual([entry, main].sort());
+	});
+
+	it("resolves a directory to index.mjs or index.cjs", async () => {
+		const esm = await write("esm/index.mjs", `export const e = 1;`);
+		const cjs = await write("cjs/index.cjs", `module.exports = 1;`);
+		const entry = await write("page.ts", `import { e } from "./esm"; import c from "./cjs"; export const x = [e, c];`);
+		const deps = await collectStaticDeps(entry);
+		expect([...deps].sort()).toEqual([entry, esm, cjs].sort());
+	});
+
 	it("walks .astro files (transformed via @astrojs/compiler)", async () => {
 		const dep = await write("Heading.astro", `<h1>hi</h1>`);
 		const entry = await write("Page.astro", `---\nimport Heading from "./Heading.astro";\n---\n<Heading />`);
