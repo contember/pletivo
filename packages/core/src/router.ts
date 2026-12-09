@@ -126,7 +126,6 @@ export function compareRoutes(a: Route, b: Route): number {
   return routePath(a).localeCompare(routePath(b));
 }
 
-/** A route as Astro names it: `/blog/[slug]`, `/[...rest]`, `/`. */
 /** Astro's `DEFAULT_404_ROUTE`: what renders for a path no route matches when the project has no 404 page. */
 export const DEFAULT_404_ROUTE: Route = {
   file: "404.astro",
@@ -136,16 +135,32 @@ export const DEFAULT_404_ROUTE: Route = {
   isEndpoint: false,
 };
 
-/**
- * Astro's `setOriginPathname`: the path a page was requested at, without the base, ending with `/`
- * when `append` (Astro's `shouldAppendForwardSlash`) says so. What `Astro.originPathname` reads.
- */
-export function originPathname(pathname: string, append: boolean): string {
-  if (pathname === "" || pathname === "/") return "/";
-  if (append) return pathname.endsWith("/") ? pathname : `${pathname}/`;
-  return pathname.replace(/\/+$/, "") || "/";
+/** The project's 404 page, the route a path no route matches renders, if it has one. */
+export function notFoundRoute(routes: readonly Route[]): Route | undefined {
+  return routes.find((route) => !route.isDynamic && matchRoute(route, "/404") !== null);
 }
 
+/**
+ * Astro's `setOriginPathname`: the path a page was requested at, without the base, decoded as
+ * Astro's pathname is, ending with `/` when `append` (Astro's `shouldAppendForwardSlash`) says so.
+ * What `Astro.originPathname` reads.
+ */
+export function originPathname(pathname: string, append: boolean): string {
+  const decoded = decodedPath(pathname);
+  if (decoded === "" || decoded === "/") return "/";
+  if (append) return decoded.endsWith("/") ? decoded : `${decoded}/`;
+  return decoded.replace(/\/+$/, "") || "/";
+}
+
+function decodedPath(pathname: string): string {
+  try {
+    return decodeURI(pathname);
+  } catch {
+    return pathname;
+  }
+}
+
+/** A route as Astro names it: `/blog/[slug]`, `/[...rest]`, `/`. */
 export function routePath(route: Route): string {
   const parts = route.segments.map((segment) =>
     segment.type === "static" ? segment.value : segment.type === "param" ? `[${segment.value}]` : `[...${segment.value}]`,

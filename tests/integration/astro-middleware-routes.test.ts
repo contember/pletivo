@@ -12,8 +12,9 @@ const routesFixture = path.join(import.meta.dir, "../fixture-astro-middleware-ro
 const fallbackFixture = path.join(import.meta.dir, "../fixture-astro-i18n-fallback-middleware");
 
 const doctype = "<!DOCTYPE html>";
-const redirectPage = (from: string, to: string) =>
-  `<!doctype html><title>Redirecting to: ${to}</title><meta http-equiv="refresh" content="0;url=${to}">` +
+/** Astro's redirect page; it waits 2 s before following a 302, none for a 301. */
+const redirectPage = (from: string, to: string, status = 301) =>
+  `<!doctype html><title>Redirecting to: ${to}</title><meta http-equiv="refresh" content="${status === 302 ? 2 : 0};url=${to}">` +
   `<meta name="robots" content="noindex"><link rel="canonical" href="${to}"><body>\t` +
   `<a href="${to}">Redirecting from <code>${from}</code> to <code>${to}</code></a></body>`;
 const target = (path: string, origin: string, seen: string) =>
@@ -23,12 +24,21 @@ const custom404 = (path: string, origin: string, seen: string) =>
 
 const ASTRO_BUILD: Record<string, string> = {
   "404.html": doctype + custom404("/404/", "/404/", "/404/ as /404"),
-  // An endpoint's response goes through the middleware.
+  // An endpoint's response goes through the middleware, an injected one's too.
   "api/data.json": '{"body":"endpoint via middleware","seen":"/api/data.json as /api/data.json"}',
+  "feed.json": '{"body":"feed via middleware"}',
+  // An endpoint is written as Astro writes any route: a redirect as its page, a page it rewrites to
+  // as that page, and nothing for a response without a body (`api/none.json`).
+  "api/moved.json": redirectPage("/api/moved.json", "/target/", 302),
+  "api/page.json": target("/target/", "/api/page.json/", "/api/page.json as /api/page.json"),
   // A rewrite to a path no route matches renders the 404 route at the rewriting page's URL.
   "astro-missing/index.html": doctype + custom404("/missing/", "/astro-missing/", "/missing/ as /404"),
   "context-missing/index.html": doctype + custom404("/missing/", "/context-missing/", "/missing/ as /404"),
   "next-missing/index.html": doctype + custom404("/missing/", "/next-missing/", "/next-missing/ as /next-missing"),
+  // The middleware sees the 404 route's status.
+  "status-missing/index.html": doctype + custom404("/missing/", "/status-missing/", "/missing/ as /404").replace("</p>", " status=404</p>"),
+  // `Astro.originPathname` is decoded, `Astro.url` is not.
+  "café/index.html": `${doctype}<p>/caf%C3%A9/ origin=/café/</p>`,
   "astro-target/index.html": target("/target/", "/astro-target/", "/target/ as /target"),
   "next-target/index.html": target("/target/", "/next-target/", "/next-target/ as /next-target"),
   "target/index.html": target("/target/", "/target/", "/target/ as /target"),
@@ -89,7 +99,7 @@ test("without a 404 page, a rewrite to an unmatched path renders Astro's default
   const project = await copyFixture(routesFixture, "tmp-astro-mw-routes-no404-");
   await fs.rm(path.join(project, "src/pages/404.astro"));
   const written = await build(project);
-  const missing = ["astro-missing/index.html", "context-missing/index.html", "next-missing/index.html"];
+  const missing = ["astro-missing/index.html", "context-missing/index.html", "next-missing/index.html", "status-missing/index.html"];
   expect(missing.map((file) => sha256(written[file] ?? ""))).toEqual(missing.map(() => ASTRO_DEFAULT_404_MISSING_SHA256));
   const rest = Object.fromEntries(Object.entries(written).filter(([file]) => !missing.includes(file)));
   const expected = Object.fromEntries(
@@ -107,10 +117,19 @@ test("astro:middleware exports createContext and trySerializeLocals", async () =
 
 test("dev runs the middleware for endpoints, redirects, rewrites and the 404 page, as Astro's does", async () => {
   const project = await copyFixture(routesFixture, "tmp-astro-mw-routes-dev-");
+  // An endpoint that throws, and one that fails to load: Astro's dev server answers 500.
+  await fs.writeFile(path.join(project, "src/pages/api/broken.json.ts"), 'export function GET() {\n  throw new Error("broken");\n}\n');
+  await fs.writeFile(path.join(project, "src/pages/api/unloadable.json.ts"), 'throw new Error("unloadable");\nexport function GET() {}\n');
   const server = await startDevServer({ cwd: project, args: ["--no-restart"] });
   try {
     const answers = await fetchAll(server.url, [
       "/api/data.json",
+      "/feed.json",
+      "/api/moved.json",
+      "/api/page.json",
+      "/api/broken.json",
+      "/api/unloadable.json",
+      "/status-missing/",
       "/old",
       "/away",
       "/nope/",
@@ -122,6 +141,9 @@ test("dev runs the middleware for endpoints, redirects, rewrites and the 404 pag
       "/empty/",
     ]);
     expect(answers["/api/data.json"]).toEqual({ status: 200, location: null, body: ASTRO_BUILD["api/data.json"]! });
+    expect(answers["/feed.json"]).toEqual({ status: 200, location: null, body: ASTRO_BUILD["feed.json"]! });
+    expect(answers["/api/moved.json"]).toMatchObject({ status: 302, location: "/target/" });
+    expect([answers["/api/broken.json"]?.status, answers["/api/unloadable.json"]?.status]).toEqual([500, 500]);
     expect(answers["/old"]).toMatchObject({ status: 301, location: "/target?via=middleware" });
     expect(answers["/away"]).toMatchObject({ status: 301, location: "https://example.com/" });
     const page = (status: number, html: string) => ({ status, body: expect.stringContaining(html) });
@@ -133,6 +155,8 @@ test("dev runs the middleware for endpoints, redirects, rewrites and the 404 pag
       "/context-missing/": page(404, custom404("/missing/", "/context-missing/", "/missing/ as /404")),
       "/astro-missing/": page(404, custom404("/missing/", "/astro-missing/", "/missing/ as /404")),
       "/next-target/": page(200, target("/target/", "/next-target/", "/next-target/ as /next-target").slice(doctype.length)),
+      "/api/page.json": page(200, target("/target/", "/api/page.json/", "/api/page.json as /api/page.json").slice(doctype.length)),
+      "/status-missing/": page(404, "status=404</p>"),
     });
     expect(answers["/empty/"]?.status).toBe(200);
   } finally {
@@ -159,6 +183,10 @@ test("dev without a 404 page answers with Astro's default one, through the middl
 const fallbackPage = (h1: string, info: string, runs: string, count: number) =>
   `<html><body><h1>${h1}</h1><p>${info}</p><p>${runs}</p><p>middleware ${count}</p></body></html>`;
 const FALLBACK_COMMON: Record<string, string> = {
+  // An empty page is an empty file; so is its rewrite fallback (below).
+  "empty/index.html": "",
+  // `next("/start/")` from `hop`: the target, without the middleware again.
+  "hop/index.html": doctype + fallbackPage("en", "/start/ en /hop/", "/hop/ as /hop", 1),
   "index.html": doctype + fallbackPage("en", "/ en /", "/ as /", 1),
   "it/index.html": doctype + fallbackPage("it", "/it/ it /it/", "/it/ as /it", 1),
   "start/index.html": doctype + fallbackPage("en", "/start/ en /start/", "/start/ as /start", 1),
@@ -170,6 +198,9 @@ test("the build runs the middleware for an i18n fallback route, then for the pag
     ...FALLBACK_COMMON,
     "it/start/index.html":
       doctype + fallbackPage("en", "/start/ it /it/start/", "/it/start/ as /it/start | /start/ as /start", 2),
+    "it/empty/index.html": "",
+    // The fallback's locale survives the page's own `next(path)`.
+    "it/hop/index.html": doctype + fallbackPage("en", "/start/ it /hop/", "/it/hop/ as /it/hop | /hop/ as /hop", 2),
   });
 }, 60_000);
 
@@ -177,7 +208,9 @@ test("the build runs the middleware for an i18n fallback route that redirects", 
   const project = await copyFixture(fallbackFixture, "tmp-astro-mw-fallback-redirect-");
   expect(await build(project, { FALLBACK_TYPE: "redirect" })).toEqual({
     ...FALLBACK_COMMON,
-    "it/start/index.html": redirectPage("/it/start/", "/start/").replace('content="0;', 'content="2;'),
+    "it/start/index.html": redirectPage("/it/start/", "/start/", 302),
+    "it/empty/index.html": redirectPage("/it/empty/", "/empty/", 302),
+    "it/hop/index.html": redirectPage("/it/hop/", "/hop/", 302),
   });
 }, 60_000);
 
@@ -185,7 +218,7 @@ test("dev reaches an i18n fallback through the 404 route and the middleware, as 
   const project = await copyFixture(fallbackFixture, "tmp-astro-mw-fallback-dev-");
   const server = await startDevServer({ cwd: project, args: ["--no-restart"] });
   try {
-    const answers = await fetchAll(server.url, ["/it/start/", "/it/start"]);
+    const answers = await fetchAll(server.url, ["/it/start/", "/it/start", "/it/hop/"]);
     // Dev adds its stylesheet and client before the middleware sees the page, as Astro's does.
     const page = (info: string) => ({
       status: 200,
@@ -194,6 +227,7 @@ test("dev reaches an i18n fallback through the 404 route and the middleware, as 
     expect(answers).toMatchObject({
       "/it/start/": page("<p>/start/ it /it/start/</p><p>/it/start/ as /404 \\| /start/ as /start</p>"),
       "/it/start": page("<p>/start it /it/start/</p><p>/it/start as /404 \\| /start as /start</p>"),
+      "/it/hop/": page("<p>/start/ it /hop/</p><p>/it/hop/ as /404 \\| /hop/ as /hop</p>"),
     });
   } finally {
     await server.stop();
@@ -214,3 +248,36 @@ test("dev redirects an i18n fallback after the middleware, keeping the path's sl
     await server.stop();
   }
 }, 30_000);
+
+test("dev serves an i18n fallback without middleware, through the 404 route", async () => {
+  const project = await copyFixture(path.join(import.meta.dir, "../fixture-i18n-fallback"), "tmp-i18n-fallback-dev-");
+  const server = await startDevServer({ cwd: project, args: ["--no-restart"] });
+  try {
+    const answers = await fetchAll(server.url, ["/it/start/", "/it/start", "/pt/blog/", "/it/blog"]);
+    const page = (h1: string, locale: string) => ({
+      status: 200,
+      body: expect.stringMatching(new RegExp(`<h1>${h1}</h1>[^]*data-test="current-locale">${locale}<`)),
+    });
+    expect(answers).toMatchObject({
+      "/it/start/": page("Start", "it"),
+      "/it/start": page("Start", "it"),
+      "/pt/blog/": page("Blog", "pt"),
+      "/it/blog": page("Blog", "it"),
+    });
+  } finally {
+    await server.stop();
+  }
+}, 30_000);
+
+test("--incremental renders a rewrite to an unmatched path again once a page matches it", async () => {
+  const project = await copyFixture(routesFixture, "tmp-astro-mw-routes-incremental-");
+  const run = async () => {
+    const child = Bun.spawn(["bun", cli, "build", "--incremental"], { cwd: project, stdout: "pipe", stderr: "pipe" });
+    const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    expect({ code: await child.exited, output: stdout + stderr }).toMatchObject({ code: 0 });
+    return await Bun.file(path.join(project, "dist/astro-missing/index.html")).text();
+  };
+  expect(await run()).toBe(ASTRO_BUILD["astro-missing/index.html"]!);
+  await fs.writeFile(path.join(project, "src/pages/missing.astro"), "<p>missing now exists</p>\n");
+  expect(await run()).toBe(`${doctype}<p>missing now exists</p>`);
+}, 60_000);

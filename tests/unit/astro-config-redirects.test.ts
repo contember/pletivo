@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { configRedirects, findConfigRedirect } from "@pletivo/core/astro-host/redirects";
-import { parseRoute } from "@pletivo/core/router";
+import { parseRoute, routePath } from "@pletivo/core/router";
 
 const routes = ["index.astro", "about.astro", "blog/[slug].astro"].map(parseRoute);
 
@@ -19,12 +19,15 @@ describe("configRedirects, as Astro's renderRedirect answers a GET", () => {
       },
       routes,
     );
-    expect(redirects).toEqual([
-      { source: "/a", parts: ["a"], status: 301, location: "/about" },
-      { source: "/b", parts: ["b"], status: 302, location: "/about" },
-      { source: "/c", parts: ["c"], status: 301, location: "/nowhere" },
-      { source: "/d/e", parts: ["d", "e"], status: 301, location: "https://example.com/%C3%BC" },
+    expect(redirects.map(({ source, parts, status, location, external }) => ({ source, parts, status, location, external }))).toEqual([
+      { source: "/a", parts: ["a"], status: 301, location: "/about", external: false },
+      { source: "/b", parts: ["b"], status: 302, location: "/about", external: false },
+      { source: "/c", parts: ["c"], status: 301, location: "/nowhere", external: false },
+      // Another site: Astro answers it without the middleware.
+      { source: "/d/e", parts: ["d", "e"], status: 301, location: "https://example.com/%C3%BC", external: true },
     ]);
+    // The middleware sees a redirect as a route at its source.
+    expect(redirects.map((redirect) => routePath(redirect.route))).toEqual(["/a", "/b", "/c", "/d/e"]);
     expect(dynamic).toEqual(["/f/[x]"]);
     expect(findConfigRedirect(redirects, "/d/e")?.source).toBe("/d/e");
     expect(findConfigRedirect(redirects, "/d")).toBeUndefined();

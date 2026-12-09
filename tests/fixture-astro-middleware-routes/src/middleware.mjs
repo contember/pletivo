@@ -8,6 +8,19 @@ const answers = defineMiddleware(async (context, next) => {
     const response = await next();
     return new Response((await response.text()).replace("ENDPOINT", "endpoint via middleware"), response);
   }
+  // An injected endpoint too.
+  if (path === "/feed.json") {
+    const response = await next();
+    return new Response((await response.text()).replace("FEED", "feed via middleware"), response);
+  }
+  // What Astro writes for an endpoint the middleware redirects, or rewrites to a page.
+  if (path === "/api/moved.json") return context.redirect("/target/", 302);
+  if (path === "/api/page.json") return next("/target/");
+  // The status of a rewrite to an unmatched path: the 404 route's.
+  if (path.startsWith("/status-missing")) {
+    const response = await context.rewrite("/missing/");
+    return new Response((await response.text()).replace("</p>", ` status=${response.status}</p>`), response);
+  }
   // A config redirect to a page runs the middleware; one to another site does not.
   if (path.startsWith("/old") || path.startsWith("/away")) {
     const response = await next();

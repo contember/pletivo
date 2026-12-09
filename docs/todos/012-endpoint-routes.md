@@ -28,10 +28,12 @@ had to live outside `src/pages/`.
   carries an extension is an endpoint. `routeToOutputPath()` emits that path
   verbatim instead of appending `index.html`. Template formats (`.astro`,
   `.md`, `.mdx`) are never endpoints — they always render HTML.
-- **`build.ts`** — endpoint routes import the module, call `GET()` through the
-  shared `renderEndpoint()`/`makeEndpointContext()` helpers, and write the body.
-- **`dev.ts`** — `serveEndpoint()` returns the handler's own `Response`
-  untouched, so status and `Content-Type` come from user code.
+- **`build.ts`** — endpoint routes import the module and call `GET()` with
+  Astro's context, through the project's middleware (`renderEndpoint()`). The
+  response is written as Astro writes any route's: a redirect as its redirect
+  page, no file for no body, else the body.
+- **`dev.ts`** — `renderPage()` serves the handler's own `Response`, so status
+  and `Content-Type` come from user code; an endpoint's error answers 500.
 
 ### Extensionless endpoints (`api.ts` → `/api`)
 

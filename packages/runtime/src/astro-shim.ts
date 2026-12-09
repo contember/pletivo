@@ -128,7 +128,7 @@ export type RewritePayload = string | URL | Request;
  * Resolves a rewrite target to a Response. Supplied by dev.ts / build.ts. `request` is the
  * payload when it was a `Request`, which Astro renders the target with as it is.
  */
-export type RewriteHandler = (pathname: string, request?: Request) => Promise<Response | null>;
+export type RewriteHandler = (pathname: string, request?: Request) => Promise<Response>;
 
 /** Hop limit before a chain of rewrites is treated as a cycle. */
 export const MAX_REWRITE_DEPTH = 5;
@@ -154,11 +154,8 @@ export function pageRewrite(pageContext: PageContext): (payload: RewritePayload)
           `no route resolver was provided.`,
       );
     }
-    const out = await pageContext.rewrite(target, payload instanceof Request ? payload : undefined);
-    if (!out) {
-      throw new Error(`Astro.rewrite("${target}") matched no route.`);
-    }
-    return out;
+    // A path no route matches renders the 404 page, as in Astro: a host always answers.
+    return await pageContext.rewrite(target, payload instanceof Request ? payload : undefined);
   };
 }
 

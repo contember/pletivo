@@ -14,6 +14,10 @@ export interface ConfigRedirect {
   parts: string[];
   status: number;
   location: string;
+  /** A destination on another site, which Astro answers without running the middleware. */
+  external: boolean;
+  /** The redirect as a route, what the middleware sees it as. */
+  route: Route;
 }
 
 export interface ConfigRedirects {
@@ -37,7 +41,15 @@ export function configRedirects(config: Pick<AstroConfig, "redirects" | "trailin
     const status = named && typeof target === "object" ? target.status : 301;
     // The named route's URL, as its generator writes it: a trailing slash only under "always".
     const slashed = named && config.trailingSlash === "always" && destination !== "/";
-    redirects.push({ source, parts, status, location: encodeURI(slashed ? `${destination}/` : destination) });
+    redirects.push({
+      source,
+      parts,
+      status,
+      location: encodeURI(slashed ? `${destination}/` : destination),
+      // Astro's `redirectIsExternal`.
+      external: destination.startsWith("http://") || destination.startsWith("https://"),
+      route: { file: source, segments: parts.map((value) => ({ type: "static", value })), isDynamic: false, priority: 0, isEndpoint: false },
+    });
   }
   return { redirects, dynamic };
 }

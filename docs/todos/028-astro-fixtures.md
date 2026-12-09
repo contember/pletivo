@@ -103,7 +103,7 @@ first showed it passing; it may also have needed earlier gaps.
 | 37–38 | In an Astro project an unknown collection warns and reads as empty, as Astro's does; under `legacy.collections` a config-less folder of JSON/YAML is a data collection with Astro's ids | content-collections-empty-dir | legacy-data-collections error → fail (ids and data equal; the entry shape and the `[id].json` routes differ) |
 | 39–40 | `import.meta.glob` on both hosts, in `.astro`, TypeScript/JavaScript, `.mdx` and framework-compiled modules, from one core transform; `Astro.glob` rewritten as Astro does and loaded by the runtime shim | 2: css-dangling-references, glob-pages-css | 4 error → fail: astro-global, astro-markdown-frontmatter-injection, astro-scripts, debug-component; alias-tsconfig now names its alias pattern |
 | 41 | `src/middleware` and `addMiddleware()` run on the Bun host, in build and dev, with Astro's `sequence`, rewrites and response handling | 5: custom-404-loop-case-4, middleware-sequence-rewrite, middleware-ssg, redirects, rewrite-custom-404 | 3 more pages equal in i18n-routing-manual-with-default-middleware and reroute; i18n-routing-manual fail → error: its middleware now runs and imports `requestHasLocale` from `astro:i18n`, which pletivo lacks |
-| 42–43 | `astro:i18n`'s manual-routing helpers; the middleware runs for endpoints, config redirects, i18n fallback routes and dev's 404 page; `Astro.originPathname`; a rewrite to an unmatched path renders the 404 page; an empty page is an empty file | 4: debug-component, i18n-routing-manual, i18n-routing-manual-with-default-middleware, middleware-no-user-middleware | 6 more pages equal in reroute |
+| 42–43 | `astro:i18n`'s manual-routing helpers; the middleware runs for endpoints, config redirects, i18n fallback routes and dev's 404 page; `Astro.originPathname`; a rewrite to an unmatched path renders the 404 page; an empty page is an empty file | 4: debug-component, i18n-routing-manual, i18n-routing-manual-with-default-middleware, middleware-no-user-middleware | 8 more pages equal in reroute |
 
 Gaps 35–40 were measured with `--only`: 35–36 on the three `core-image-svg*` fixtures,
 37–38 on the seven `legacy.collections` fixtures, 39–40 on the eight fixtures of the
@@ -295,7 +295,7 @@ table is in this file's history.
 | redirects-i18n | **pass** | 2/2 | 2/2 |  |
 | reexport-astro-containing-client-component | **pass** | 1/1 | 1/1 |  |
 | remote-css | **pass** | 1/1 | 1/1 |  |
-| reroute | fail | 14/14 | 11/14 | auth/base/index.html: `<p>Called auth</p>` vs `<h2>Origin: /auth/base/</h2>` |
+| reroute | fail | 14/14 | 13/14 | auth/params/index.html: `<h2>Origin: /auth/params/</h2>` vs `<p>Called auth</p>` |
 | reuse-injected-entrypoint | fail | 1/9 +4 | 1/9 | missing dynamic-a/id-1/index.html, dynamic-a/id-2/index.html, dynamic-b/id-1/index.html (+5); extra dynamic-a/[id], dynamic-b/[id], injected-a (+1) |
 | rewrite-custom-404 | **pass** | 4/4 | 4/4 |  |
 | rewrite-dynamic-routing | fail | 6/6 | 5/6 | bar/index.html: `<!doctype html>` vs `<!DOCTYPE html>` |

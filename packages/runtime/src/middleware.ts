@@ -43,7 +43,7 @@ export type MiddlewareHandler = (
 
 /**
  * Set by the host on the context: the route a rewritten URL renders, whose params and pattern a
- * `sequence` step passes on to the next one, as Astro's does. Null when no route matches.
+ * `sequence` step passes on to the next one, as Astro's does: the 404 route's when none matches.
  */
 export const REWRITE_ROUTE = Symbol.for("pletivo.middleware.rewriteRoute");
 
@@ -52,7 +52,7 @@ export interface RewrittenRoute {
   routePattern: string;
 }
 
-type RewriteRoute = (url: URL) => RewrittenRoute | null;
+type RewriteRoute = (url: URL) => RewrittenRoute;
 
 /**
  * The context Astro gives middleware for a page. Its request, locals and cookies are set on
@@ -133,9 +133,9 @@ export function sequence(...handlers: (MiddlewareHandler | undefined | null)[]):
           current.request = request;
           current.url = new URL(request.url);
           const routeAt = Reflect.get(current, REWRITE_ROUTE);
-          const route = isRewriteRoute(routeAt) ? routeAt(current.url) : null;
+          const route = isRewriteRoute(routeAt) ? routeAt(current.url) : undefined;
           current.params = route?.params ?? {};
-          if (route !== null) current.routePattern = route.routePattern;
+          if (route !== undefined) current.routePattern = route.routePattern;
         }
         const response = await apply(index + 1, current);
         if (response instanceof Response) return response;

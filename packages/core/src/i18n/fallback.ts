@@ -26,7 +26,6 @@ import { findRoute, routePath, type Route, type StaticPath, type RouteParams } f
 import type { ResolvedI18nConfig, ResolvedI18nLocale } from "./config";
 import { detectRouteLocale } from "./route-expansion";
 import { fallbackChain, shouldAppendForwardSlash } from "./helpers";
-
 export interface FallbackEmission {
   /** Source route whose component gets rendered for rewrite mode. */
   sourceRoute: Route;

@@ -1,7 +1,7 @@
 import path from "path";
 import fs from "fs/promises";
 import { scanRoutes } from "./router";
-import { compareRoutes, DEFAULT_404_ROUTE, matchRoute, originPathname, pageOutputPath, resolveScriptRoute, routePath as routePathOf, routeToOutputPath, type Route, type RouteParams, type StaticPath } from "@pletivo/core/router";
+import { compareRoutes, DEFAULT_404_ROUTE, matchRoute, notFoundRoute, originPathname, pageOutputPath, resolveScriptRoute, routePath as routePathOf, routeToOutputPath, type Route, type RouteParams, type StaticPath } from "@pletivo/core/router";
 import { createPaginate } from "@pletivo/core/paginate";
 import { escapeStyleEnd } from "@pletivo/core/inline-style";
 import { contentConfigCandidates } from "@pletivo/core/content/config-files";
@@ -41,6 +41,7 @@ import { computeCurrentLocale, shouldAppendForwardSlash } from "@pletivo/core/i1
 import { notFoundPageHtml } from "@pletivo/core/not-found-page";
 import { setI18nRuntimeState } from "@pletivo/core/i18n/virtual-module";
 import { generateFallbackEmissions, type FallbackEmission } from "@pletivo/core/i18n/fallback";
+import { fallbackStep, type FallbackTarget } from "@pletivo/core/i18n/fallback-step";
 import { setImageMode, setImageService, setSharpResolveBase, clearTransforms, getTransforms, getImportedImages, processImages } from "./image";
 import { setUrlAssetMode, getUrlAssets, clearUrlAssets } from "./url-asset";
 import { setBase, stripBase, withBase } from "@pletivo/runtime/base";
@@ -409,10 +410,15 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
   function originPathOf(pageContext: PageContext): string | undefined {
     if (pageContext.url === undefined) return undefined;
     const pathname = stripBase(pageContext.url.pathname) ?? pageContext.url.pathname;
-    if (astroHost === null) return pathname;
+    if (astroHost === null) return originPathname(pathname, pathname.endsWith("/"));
     return originPathname(pathname, shouldAppendForwardSlash(astroHost.config.trailingSlash, astroHost.config.build.format));
   }
 
+  /**
+   * Renders whose `Astro.currentLocale` is not their own, an i18n fallback's: any rewrite they make
+   * keeps it, as Astro computes `currentLocale` once per render.
+   */
+  const localeOverrides = new WeakMap<PageContext, string>();
   /** Pages whose middleware response is not a page's render: written as they are, as Astro writes them. */
   const rawOutputs = new WeakSet<object>();
   /** Pages the middleware answered with no body, for which Astro writes no file. */
@@ -436,8 +442,15 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
     handler: MiddlewareHandler | null = onRequest,
   ): Promise<string | null> {
     if (handler === null) return renderComponent(component, props, ctx);
-    const pageContext = ctx.__pageContext;
     const response = await middlewareResponse(handler, component, props, ctx, routePattern, depth, page);
+    return await writtenOutput(response, ctx.__pageContext, () => responseText(response, routePattern));
+  }
+
+  /**
+   * What Astro's static build writes for any route's response: a redirect's meta-refresh page,
+   * no file for no body, else the body as `decode` reads it.
+   */
+  async function writtenOutput(response: Response, pageContext: PageContext, decode: () => Promise<string>): Promise<string | null> {
     if (response.status >= 300 && response.status < 400 && response.headers.has("location")) {
       return redirectPageHtml(response, pageContext);
     }
@@ -445,7 +458,7 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
       emptyOutputs.add(pageContext);
       return null;
     }
-    const text = await responseText(response, routePattern);
+    const text = await decode();
     // pletivo adds a page's CSS, scripts and doctype after the middleware ran, from the build's CSS
     // plan: a text body still carrying a page's render is written as a page, any other as it is. A
     // middleware that strips comments drops the marker, so HTML after a page rendered counts too;
@@ -476,24 +489,29 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
     return await callMiddleware(handler, context, async (payload?: RewritePayload) => {
       if (payload !== undefined) {
         const request = payload instanceof Request ? payload : undefined;
-        return await resolveRewrite(rewriteTarget(payload), depth, pageContext, false, request);
+        return await resolveRewrite(rewriteTarget(payload), depth, pageContext, false, request, localeOverrides.get(pageContext));
       }
       const rendered = await invokeComponent(component, props, ctx);
       if (rendered instanceof Response) return page ? pageRouteResponse(rendered, routePattern, pageResponses.has(rendered)) : rendered;
       if (rendered === null) return new Response(null, { status: pageContext.response?.status ?? 200 });
       pageRenders.add(pageContext);
-      return pageRouteResponse(pageResponse(rendered, pageContext), routePattern, true);
+      return pageRouteResponse(pageResponse(rendered, pageContext, routePattern), routePattern, true);
     });
   }
 
   /**
-   * An endpoint's body: its `GET()` called with Astro's context, through the project's middleware
-   * as Astro runs it for every route. Null when the module has no `GET()`.
+   * An endpoint's output: its `GET()` called with Astro's context, through the project's middleware
+   * as Astro runs it for every route, and written as Astro writes any route's response. Undefined
+   * when the module has no `GET()`, null when nothing is written.
    */
-  async function endpointBody(mod: Record<string, unknown>, pathname: string, route: Route, routePattern: string): Promise<string | null> {
+  async function renderEndpoint(
+    mod: Record<string, unknown>,
+    ctx: { __pageContext: PageContext },
+    routePattern: string,
+  ): Promise<string | null | undefined> {
     const handler = mod.GET;
-    if (typeof handler !== "function") return null;
-    const pageContext = makePageContext(pathname, {}, route, undefined, 0, pathname).__pageContext;
+    if (typeof handler !== "function") return undefined;
+    const pageContext = ctx.__pageContext;
     const context = createMiddlewareContext(pageContext, {}, routePattern, routeAt);
     const call = async (): Promise<Response> => {
       const response: unknown = await handler(context);
@@ -506,9 +524,10 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
         : await callMiddleware(onRequest, context, async (payload?: RewritePayload) => {
             if (payload === undefined) return await call();
             const request = payload instanceof Request ? payload : undefined;
-            return await resolveRewrite(rewriteTarget(payload), 0, pageContext, false, request);
+            return await resolveRewrite(rewriteTarget(payload), 0, pageContext, false, request, localeOverrides.get(pageContext));
           });
-    return await response.text();
+    // An endpoint's body has always been read leniently; a page's render is UTF-8 by construction.
+    return await writtenOutput(response, pageContext, () => response.text());
   }
 
   /**
@@ -556,7 +575,7 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
           response = pageRouteResponse(rendered, routePathOf(route), pageResponses.has(rendered));
         } else {
           pageRenders.add(ctx.__pageContext);
-          response = pageRouteResponse(pageResponse(rendered, ctx.__pageContext), routePathOf(route), true);
+          response = pageRouteResponse(pageResponse(rendered, ctx.__pageContext, routePathOf(route)), routePathOf(route), true);
         }
       }
       if (pageRenders.has(ctx.__pageContext)) {
@@ -594,8 +613,10 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
       const response = await renderTarget(mod.default, route, params, props, fullPath, Boolean(mod.partial));
       if (response !== null) return response;
     }
-    // As Astro: a path no route matches renders the 404 route, or Astro's default 404 page.
-    const notFound = routes.find((route) => !route.isDynamic && matchRoute(route, "/404") !== null);
+    // As Astro: a path no route matches renders the 404 route, or Astro's default 404 page. A page
+    // added later may match it, or be the 404 page: the rewriting page depends on the pages directory.
+    recordRuntimeDep(pagesDir);
+    const notFound = notFoundRoute(routes);
     if (notFound !== undefined) {
       const fullPath = path.join(pagesDir, notFound.file);
       recordRuntimeDep(fullPath);
@@ -605,7 +626,8 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
         if (response !== null) return response;
       }
     }
-    const defaultPage = () => new Response(notFoundPageHtml(slashed), { status: 404, headers: { "content-type": "text/html" } });
+    // Astro's page shows the path without the base.
+    const defaultPage = () => new Response(notFoundPageHtml(stripBase(slashed) ?? slashed), { status: 404, headers: { "content-type": "text/html" } });
     return (await renderTarget(defaultPage, DEFAULT_404_ROUTE, {}, {}, "", false)) ?? defaultPage();
   }
 
@@ -658,11 +680,12 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
       request,
       originPathname: originPathname ?? originPathOf({ url }),
       // A fallback's rewrite keeps its locale: Astro computes `currentLocale` once per render.
-      rewrite: (target: string, request?: Request): Promise<Response | null> =>
+      rewrite: (target: string, request?: Request): Promise<Response> =>
         resolveRewrite(target, rewriteDepth, pageContext, true, request, localeOverride),
       compressHTML: pageCompressHTML,
       // No request during a build, so `Astro.clientAddress` throws if read.
     };
+    if (localeOverride !== undefined) localeOverrides.set(pageContext, localeOverride);
     return { __pageContext: pageContext };
   }
 
@@ -880,12 +903,22 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
     const servedRoute = resolveScriptRoute(route, mod);
     if (servedRoute.isEndpoint) {
       const endpointFile = routeToOutputPath(servedRoute, {});
-      const body = await endpointBody(mod, "/" + endpointFile, route, routePathOf(route));
-      if (body === null) {
+      const ctx = makePageContext("/" + endpointFile, {}, route, undefined, 0, "/" + endpointFile);
+      const { value: body, renderedModules, tsxStyles } = await runWithRenderTracking(() =>
+        renderEndpoint(mod, ctx, routePathOf(route)),
+      );
+      if (body === undefined) {
         console.warn(`  Skipping ${route.file}: endpoint route without an exported GET()`);
         return null;
       }
-      return { file: route.file, label: route.file, pageEntry: fullPath, outPath: path.join(distDir, endpointFile), html: body, raw: true };
+      if (body === null) {
+        console.warn(`  ${route.file}: no file written, the endpoint's response has no body`);
+        return null;
+      }
+      // A page the middleware rewrote the endpoint to is written as that page, with its CSS.
+      const cssEntry = cssEntryOf(ctx, fullPath);
+      const raw = rawOutputs.has(ctx.__pageContext) || body === "";
+      return { file: route.file, entryFile: cssEntry, label: route.file, pageEntry: cssEntry, outPath: path.join(distDir, endpointFile), html: body, renderedModules, tsxStyles, partial: partialOf(ctx, false), ...(raw ? { raw } : {}) };
     }
 
     if (typeof mod.default !== "function") {
@@ -1145,21 +1178,15 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
         0,
         astroRequestPath(emission.targetPathname, astroBase, astroHost?.config.trailingSlash, astroHost?.config.build.format),
       );
-      const fallbackStep: MiddlewareHandler = async (context, next) => {
-        const response = await next();
-        const type = response.headers.get(ROUTE_TYPE_HEADER);
-        if (response.status < 300 || (type !== "page" && type !== "fallback")) return response;
-        if (emission.mode === "redirect") {
-          return new Response(null, { status: 302, headers: { Location: emission.redirectTo ?? "/" } });
-        }
-        // Astro swaps the locale in the requested path, so its trailing slash stays.
-        const slash = emission.sourcePathname !== "" && context.url.pathname.endsWith("/") ? "/" : "";
-        const target = `/${emission.sourcePathname}${slash}`;
-        return await context.rewrite(target);
-      };
+      // Astro swaps the locale in the requested path, so its trailing slash stays.
+      const slash = emission.sourcePathname !== "" && ctx.__pageContext.url?.pathname.endsWith("/") ? "/" : "";
+      const target: FallbackTarget =
+        emission.mode === "redirect"
+          ? { mode: "redirect", to: emission.redirectTo ?? "/" }
+          : { mode: "rewrite", to: `/${emission.sourcePathname}${slash}` };
       const fallbackRoute = () => new Response(null, { status: 500, headers: { [ROUTE_TYPE_HEADER]: "fallback" } });
       const { value: html, renderedModules, tsxStyles } = await runWithRenderTracking(() =>
-        renderPage(fallbackRoute, {}, ctx, emission.routePattern, 0, false, sequence(fallbackStep, onRequest)),
+        renderPage(fallbackRoute, {}, ctx, emission.routePattern, 0, false, sequence(fallbackStep(target), onRequest)),
       );
       if (html === null) continue;
       results.push({
@@ -1172,7 +1199,8 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
         renderedModules,
         tsxStyles,
         partial: partialOf(ctx, Boolean(mod.partial)),
-        raw: rawOutputs.has(ctx.__pageContext),
+        // As Astro: an empty body is written as an empty file, without a doctype or CSS.
+        ...(rawOutputs.has(ctx.__pageContext) || html === "" ? { raw: true } : {}),
       });
     }
   }
@@ -1192,14 +1220,24 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
         if (typeof mod.GET === "function") {
           // Endpoint — emit the GET() body verbatim via the raw write path.
           const injectedRoute = { file: injected.entrypoint, segments: [], isDynamic: false, priority: 0, isEndpoint: true };
-          const body = await endpointBody(mod, "/" + pattern, injectedRoute, injected.pattern);
-          if (body !== null) {
+          const ctx = makePageContext("/" + pattern, {}, injectedRoute, undefined, 0, "/" + pattern);
+          const { value: body, renderedModules, tsxStyles } = await runWithRenderTracking(() =>
+            renderEndpoint(mod, ctx, injected.pattern),
+          );
+          if (typeof body === "string") {
+            const cssEntry = cssEntryOf(ctx, entrypoint);
+            const raw = rawOutputs.has(ctx.__pageContext) || body === "";
             results.push({
               file: injected.entrypoint,
+              entryFile: cssEntry,
               label: `[injected] ${injected.pattern}`,
+              pageEntry: cssEntry,
               outPath,
               html: body,
-              raw: true,
+              renderedModules,
+              tsxStyles,
+              partial: partialOf(ctx, false),
+              ...(raw ? { raw } : {}),
             });
           }
         } else if (typeof mod.default === "function") {
@@ -1257,15 +1295,8 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
       const from = astroRequestPath(redirect.source, astroHost.config.base, astroHost.config.trailingSlash, outputFormat);
       const label = `[redirect] ${redirect.source}`;
       // As Astro: a redirect to a path runs the middleware, one to another site does not.
-      if (onRequest !== null && !/^https?:\/\//.test(redirect.location)) {
-        const route: Route = {
-          file: redirect.source,
-          segments: redirect.parts.map((value) => ({ type: "static", value })),
-          isDynamic: false,
-          priority: 0,
-          isEndpoint: false,
-        };
-        const ctx = makePageContext(redirect.source, {}, route, undefined, 0, from);
+      if (onRequest !== null && !redirect.external) {
+        const ctx = makePageContext(redirect.source, {}, redirect.route, undefined, 0, from);
         const answer = () => new Response(null, { status: redirect.status, headers: { Location: redirect.location } });
         const html = await renderPage(answer, {}, ctx, `/${redirect.parts.join("/")}`, 0, false);
         if (html === null) {
@@ -1873,7 +1904,6 @@ const ISLAND_NAME_RE = /data-component="([^"]+)"/g;
  */
 const PAGE_RENDER = "<!--pletivo:page-render-->";
 
-
 const HTML_TAG = /<\/?[a-z][^>]*>/i;
 
 /** A middleware may change the body's case, so the marker is matched without it. */
@@ -1888,10 +1918,12 @@ function withoutPageRender(text: string): string {
 /** A page's own response, as its render produced it: written as a page whatever its content-type, as without middleware. */
 const pageResponses = new WeakSet<Response>();
 
-function pageResponse(html: string, pageContext: PageContext): Response {
+function pageResponse(html: string, pageContext: PageContext, routePattern: string): Response {
   const headers = new Headers(pageContext.response?.headers);
   if (!headers.has("content-type")) headers.set("content-type", "text/html");
-  const response = new Response(PAGE_RENDER + html, { status: pageContext.response?.status ?? 200, headers });
+  // As Astro's renderPage: the 404 route answers 404, whatever the page set.
+  const status = routePattern === "/404" ? 404 : (pageContext.response?.status ?? 200);
+  const response = new Response(PAGE_RENDER + html, { status, headers });
   pageResponses.add(response);
   return response;
 }
