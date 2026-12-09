@@ -26,7 +26,7 @@ const ASTRO_BUILD: Record<string, string> = {
   "404.html": doctype + custom404("/404/", "/404/", "/404/ as /404"),
   // An endpoint's response goes through the middleware, an injected one's too.
   "api/data.json": '{"body":"endpoint via middleware","seen":"/api/data.json as /api/data.json"}',
-  "feed.json": '{"body":"feed via middleware"}',
+  "feed.json": '{"body":"feed via middleware as /feed.json"}',
   // An endpoint is written as Astro writes any route: a redirect as its page, a page it rewrites to
   // as that page, and nothing for a response without a body (`api/none.json`).
   "api/moved.json": redirectPage("/api/moved.json", "/target/", 302),

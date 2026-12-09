@@ -135,6 +135,12 @@ export const DEFAULT_404_ROUTE: Route = {
   isEndpoint: false,
 };
 
+/** An integration's `injectRoute`, served at its pattern as written, which is its `routePattern`. */
+export function injectedRoute(file: string, pattern: string, isEndpoint: boolean): Route {
+  const segments = pattern.split("/").filter(Boolean).map((value): RouteSegment => ({ type: "static", value }));
+  return { file, segments, isDynamic: false, priority: 0, isEndpoint };
+}
+
 /** The project's 404 page, the route a path no route matches renders, if it has one. */
 export function notFoundRoute(routes: readonly Route[]): Route | undefined {
   return routes.find((route) => !route.isDynamic && matchRoute(route, "/404") !== null);

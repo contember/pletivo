@@ -2,7 +2,7 @@ import path from "path";
 import fs from "fs";
 import { watch } from "fs";
 import { scanRoutes } from "./router";
-import { DEFAULT_404_ROUTE, notFoundRoute, matchRoute, originPathname, resolveScriptRoute, routePath as routePathOf, type Route, type RouteParams, type StaticPath } from "@pletivo/core/router";
+import { DEFAULT_404_ROUTE, injectedRoute, notFoundRoute, matchRoute, originPathname, resolveScriptRoute, routePath as routePathOf, type Route, type RouteParams, type StaticPath } from "@pletivo/core/router";
 import { createPaginate } from "@pletivo/core/paginate";
 import { escapeStyleEnd } from "@pletivo/core/inline-style";
 import { collectionsOptionsFor, getContentBaseDirs, initCollections, runWithBunContentRuntime } from "./content/collection";
@@ -1492,18 +1492,11 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
             const mod = await import(importPath);
             if (typeof mod.GET === "function") {
               // Through the middleware, as Astro runs it for an injected endpoint too.
-              const injectedRoute: Route = { file: injected.entrypoint, segments: [], isDynamic: false, priority: 0, isEndpoint: true };
-              const response = await resolveRoute(injectedRoute, {}, cleanPathname, req, undefined, undefined, { module: mod, page: true });
+              const route = injectedRoute(injected.entrypoint, injectedPath, true);
+              const response = await resolveRoute(route, {}, cleanPathname, req, undefined, undefined, { module: mod, page: true });
               if (response !== null) return response;
             } else if (typeof mod.default === "function") {
-              const fakeRoute: Route = {
-                file: injected.entrypoint,
-                segments: [],
-                isDynamic: false,
-                priority: 0,
-                isEndpoint: false,
-              };
-              const response = await resolveRoute(fakeRoute, {}, cleanPathname, req);
+              const response = await resolveRoute(injectedRoute(injected.entrypoint, injectedPath, false), {}, cleanPathname, req);
               if (response !== null) return response;
             }
           } catch (e) {

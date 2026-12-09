@@ -11,7 +11,7 @@ const answers = defineMiddleware(async (context, next) => {
   // An injected endpoint too.
   if (path === "/feed.json") {
     const response = await next();
-    return new Response((await response.text()).replace("FEED", "feed via middleware"), response);
+    return new Response((await response.text()).replace("FEED", `feed via middleware as ${context.routePattern}`), response);
   }
   // What Astro writes for an endpoint the middleware redirects, or rewrites to a page.
   if (path === "/api/moved.json") return context.redirect("/target/", 302);

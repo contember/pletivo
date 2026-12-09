@@ -1,7 +1,7 @@
 import path from "path";
 import fs from "fs/promises";
 import { scanRoutes } from "./router";
-import { compareRoutes, DEFAULT_404_ROUTE, matchRoute, notFoundRoute, originPathname, pageOutputPath, resolveScriptRoute, routePath as routePathOf, routeToOutputPath, type Route, type RouteParams, type StaticPath } from "@pletivo/core/router";
+import { compareRoutes, DEFAULT_404_ROUTE, injectedRoute, matchRoute, notFoundRoute, originPathname, pageOutputPath, resolveScriptRoute, routePath as routePathOf, routeToOutputPath, type Route, type RouteParams, type StaticPath } from "@pletivo/core/router";
 import { createPaginate } from "@pletivo/core/paginate";
 import { escapeStyleEnd } from "@pletivo/core/inline-style";
 import { contentConfigCandidates } from "@pletivo/core/content/config-files";
@@ -1219,8 +1219,7 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
 
         if (typeof mod.GET === "function") {
           // Endpoint — emit the GET() body verbatim via the raw write path.
-          const injectedRoute = { file: injected.entrypoint, segments: [], isDynamic: false, priority: 0, isEndpoint: true };
-          const ctx = makePageContext("/" + pattern, {}, injectedRoute, undefined, 0, "/" + pattern);
+          const ctx = makePageContext("/" + pattern, {}, injectedRoute(injected.entrypoint, pattern, true), undefined, 0, "/" + pattern);
           const { value: body, renderedModules, tsxStyles } = await runWithRenderTracking(() =>
             renderEndpoint(mod, ctx, injected.pattern),
           );
@@ -1243,7 +1242,7 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
         } else if (typeof mod.default === "function") {
           // Page component — render as HTML
           resetIslandRegistry();
-          const ctx = makePageContext("/" + pattern, {}, { file: injected.entrypoint, segments: [], isDynamic: false, priority: 0, isEndpoint: false });
+          const ctx = makePageContext("/" + pattern, {}, injectedRoute(injected.entrypoint, pattern, false));
           const { value: html, renderedModules, tsxStyles } = await runWithRenderTracking(() =>
             renderPage(mod.default, {}, ctx, injected.pattern, 0),
           );
