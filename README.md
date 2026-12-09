@@ -51,10 +51,11 @@ In an Astro project, only some JavaScript under `/_astro/` is named by content:
 | files under `/_astro/` | named by | cache as |
 |---|---|---|
 | `chunk-<hash>.js` with an 8-character hash, e.g. `chunk-e677st6c.js` (code shared between islands); match `^chunk-[a-z0-9]{8}\.js$`, not `chunk-*`, which also catches an island named `chunk-…` | content | `immutable` is safe |
+| `hoisted-<hash>.js` with a 16-character hex hash (`<script>` blocks of `.astro` components); match `^hoisted-[a-f0-9]{16}\.js$` | content: the bundled script, every module it imports included | `immutable` is safe |
 | non-JS files (images, `?url` imports) | content | `immutable` is safe |
-| every other `*.js`: island entries (`<Name>.<hash>.js`, `client.<hash>.js`, `before-hydration.<hash>.js`) and hoisted scripts (`hoisted-<hash>.js`) | the component path, the renderer name or the inline script source, not the bundled code | `Cache-Control: no-cache`, or a short `max-age` |
+| every other `*.js`: island entries (`<Name>.<hash>.js`, `client.<hash>.js`, `before-hydration.<hash>.js`) | the component path, the renderer name or the script source, not the bundled code | `Cache-Control: no-cache`, or a short `max-age` |
 
-Island entries and hoisted scripts keep their URL when the code they bundle
+Island entries keep their URL when the code they bundle
 changes: a component, one of its imports, or a framework upgrade. A browser
 holding the old file runs the old code, or fails to hydrate the island if the
 chunks it imports are gone. Purging a CDN on deploy does not help here: it cannot
