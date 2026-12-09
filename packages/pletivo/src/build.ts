@@ -25,7 +25,7 @@ import { extractAstroScopes, resolveScopedStyleStrategy } from "@pletivo/core/as
 import { registerProjectSourcePlugin } from "./project-source-plugin";
 import { bundleRenderedIslands, setupAstroRenderers } from "./astro-renderers";
 import { installImportMetaEnv } from "./import-meta-env";
-import { configureScopedStyleStrategy, registerAstroPlugin, getAstroCssForPage, clearAstroCss, getAllHoistedScripts, clearHoistedScripts, hoistedScriptBunPlugin, hoistedEntrypoint, inlineHoistedScripts, HOISTED_URL_RE } from "./astro-plugin";
+import { configureScopedStyleStrategy, registerAstroPlugin, getAstroCssForPage, clearAstroCss, getAllHoistedScripts, clearHoistedScripts, hoistedScriptBunPlugin, hoistedEntrypoint, writeHoistedScripts, renameHoistedUrls, HOISTED_URL_RE, type HoistedBundle } from "./astro-plugin";
 import { configureMarkdown, resolveMarkdownOptions } from "@pletivo/core/content/markdown";
 import { assertPageLayoutSupported } from "./markdown-page";
 import { registerMdxPlugin, configureMdx, resolveMdxOptions } from "./mdx-plugin";
@@ -1355,10 +1355,10 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
     }
   }
 
-  let inlinedScripts = new Map<string, string>();
+  let hoistedBundles = new Map<string, HoistedBundle>();
   if (referencedHashes.size > 0) {
     const tHoisted = performance.now();
-    inlinedScripts = await bundleHoistedScripts(referencedHashes, rawHashes, assetsInlineLimit, distDir);
+    hoistedBundles = await bundleHoistedScripts(referencedHashes, rawHashes, assetsInlineLimit, distDir);
     phase("hoisted bundling", tHoisted);
   }
 
@@ -1403,17 +1403,18 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
   const writePage = async (result: PageResult): Promise<void> => {
     if (cache) await removeOtherKindOutput(result.outPath, result.raw === true);
     if (result.raw) {
-      // Endpoint output — bytes as produced. writeHtml would rewrite asset
-      // refs and, lacking a </head>, prepend the page <style> block.
-      const size = Buffer.byteLength(result.html, "utf-8");
+      // Endpoint output — bytes as produced, but for the hoisted-script files it links. writeHtml
+      // would rewrite asset refs and, lacking a </head>, prepend the page <style> block.
+      const body = renameHoistedUrls(result.html, hoistedBundles);
+      const size = Buffer.byteLength(body, "utf-8");
       await fs.mkdir(path.dirname(result.outPath), { recursive: true });
-      await fs.writeFile(result.outPath, result.html);
+      await fs.writeFile(result.outPath, body);
       totalSize += size;
       renderedCount++;
       console.log(`  ${result.label} → ${path.relative(projectRoot, result.outPath)} (${formatSize(size)})`);
       return;
     }
-    const { size, cssHead } = await writeHtml(result.outPath, inlineHoistedScripts(result.html, inlinedScripts), base, stylesheetsForPage(cssBundle, result.pageEntry), publicManifest, pageScript, result.renderedModules, result.tsxStyles, result.entryFile, result.partial);
+    const { size, cssHead } = await writeHtml(result.outPath, writeHoistedScripts(result.html, hoistedBundles), base, stylesheetsForPage(cssBundle, result.pageEntry), publicManifest, pageScript, result.renderedModules, result.tsxStyles, result.entryFile, result.partial);
     totalSize += size;
     renderedCount++;
     // Now that we know the final byte count and CSS markup, patch them onto
@@ -1427,11 +1428,16 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
     }
     console.log(`  ${result.label} → ${path.relative(projectRoot, result.outPath)} (${formatSize(size)})`);
   };
-  // Cached pages whose stylesheet markup can't be swapped in place.
+  // Cached pages whose stylesheet markup can't be swapped in place, or whose hoisted scripts were bundled anew.
   const renderLate: PageResult[] = [];
   await Promise.all(
     dedupedResults.map(async (result) => {
       if (result.source !== "cached") return await writePage(result);
+      // Its HTML links the files of the build that wrote it; a bundle that changed outside the page's deps has a new name.
+      if (result.hoistedHashes?.some((hash) => cache?.hoistedFile(hash) !== hoistedBundles.get(hash)?.file)) {
+        renderLate.push(result);
+        return;
+      }
       if (result.cachedCssHead === undefined) throw new Error(`${result.label}: cached page has no stylesheet markup in the cache`);
       const refreshed = await refreshCachedCssHead(result.outPath, result.cachedCssHead, result.cachedSize ?? 0, base, stylesheetsForPage(cssBundle, result.pageEntry));
       if (!refreshed) {
@@ -1460,6 +1466,7 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
     }
     if (fresh) await writePage(fresh);
   }
+  cache?.setHoistedFiles(Object.fromEntries([...hoistedBundles].map(([hash, bundle]) => [hash, bundle.file])));
   phase("writeHtml all pages", tWrite);
   flushProfile("writeHtml");
 
@@ -2211,18 +2218,18 @@ function inlinableScript(code: string, filePath: string, limit: AssetsInlineLimi
 }
 
 /**
- * Bundles the referenced hoisted scripts; returns hash → code for those to inline.
- * An inlined script keeps its file only when an endpoint (`rawHashes`) links it.
+ * Bundles the referenced hoisted scripts, each named by its output, so a change to any module it
+ * imports gives it a new URL. An inlined script keeps its file only when an endpoint (`rawHashes`) links it.
  */
 async function bundleHoistedScripts(
   referencedHashes: Set<string>,
   rawHashes: Set<string>,
   inlineLimit: AssetsInlineLimit,
   distDir: string,
-): Promise<Map<string, string>> {
-  const inlined = new Map<string, string>();
+): Promise<Map<string, HoistedBundle>> {
+  const bundles = new Map<string, HoistedBundle>();
   const entries = getAllHoistedScripts().filter((e) => referencedHashes.has(e.hash));
-  if (entries.length === 0) return inlined;
+  if (entries.length === 0) return bundles;
 
   const astroOutDir = path.join(distDir, "_astro");
   await fs.mkdir(astroOutDir, { recursive: true });
@@ -2266,20 +2273,24 @@ async function bundleHoistedScripts(
     if (!m) continue;
     const hash = m[1];
     const size = output.size;
-    const finalPath = path.join(astroOutDir, `hoisted-${hash}.js`);
     const code = await output.text();
+    // The script's own hash is mixed in, so two scripts that bundle alike keep a URL each and both run.
+    const file = Bun.hash(`${hash}\0${code}`).toString(16).padStart(16, "0");
+    const finalPath = path.join(astroOutDir, `hoisted-${file}.js`);
     if (inlinableScript(code, path.relative(distDir, finalPath), inlineLimit)) {
-      inlined.set(hash, code.trim());
-      console.log(`  hoisted-${hash} inlined (${formatSize(size)})`);
+      bundles.set(hash, { file, inline: code.trim() });
+      console.log(`  hoisted-${file} inlined (${formatSize(size)})`);
       if (!rawHashes.has(hash)) {
         await fs.rm(output.path, { force: true });
         continue;
       }
+    } else {
+      bundles.set(hash, { file });
     }
     await fs.rename(output.path, finalPath);
-    console.log(`  _astro/hoisted-${hash}.js (${formatSize(size)})`);
+    console.log(`  _astro/hoisted-${file}.js (${formatSize(size)})`);
   }
-  return inlined;
+  return bundles;
 }
 
 async function bundleIslands(

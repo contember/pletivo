@@ -162,19 +162,36 @@ export const HOISTED_URL_RE = /\/_astro\/hoisted-([a-f0-9]+)\.js/g;
 /** A hoisted-script tag as the astro shim's `renderScript` writes it, under any base prefix. */
 const HOISTED_TAG_RE = /<script type="module" src="[^"]*\/_astro\/hoisted-([a-f0-9]+)\.js"><\/script>/g;
 
+/** What the build made of a hoisted script, keyed by the script's hash in the rendered HTML. */
+export interface HoistedBundle {
+  /** Hash of the bundled output, which names `_astro/hoisted-<file>.js`. */
+  file: string;
+  /** Code pages inline instead of linking the file; empty drops the tag. */
+  inline?: string;
+}
+
 /**
- * Keeps the first tag per script, as Astro emits each once per page, and inlines those in
- * `inlined` (an empty bundle drops its tag). Dedupes the written HTML, not render calls:
- * pletivo also renders slot fallbacks and children it may discard.
+ * Keeps the first tag per script, as Astro emits each once per page, and inlines it or points
+ * it at its bundled file. Dedupes the written HTML, not render calls: pletivo also renders slot
+ * fallbacks and children it may discard.
  */
-export function inlineHoistedScripts(html: string, inlined: ReadonlyMap<string, string>): string {
+export function writeHoistedScripts(html: string, bundles: ReadonlyMap<string, HoistedBundle>): string {
   const emitted = new Set<string>();
   return html.replace(HOISTED_TAG_RE, (tag, hash: string) => {
     if (emitted.has(hash)) return "";
     emitted.add(hash);
-    const code = inlined.get(hash);
-    if (code === undefined) return tag;
-    return code === "" ? "" : `<script type="module">${code}</script>`;
+    const bundle = bundles.get(hash);
+    if (bundle === undefined) return tag;
+    if (bundle.inline !== undefined) return bundle.inline === "" ? "" : `<script type="module">${bundle.inline}</script>`;
+    return tag.replace(hoistedUrl(hash), hoistedUrl(bundle.file));
+  });
+}
+
+/** Points every hoisted-script URL in `text` at its bundled file; the rest stays byte for byte. */
+export function renameHoistedUrls(text: string, bundles: ReadonlyMap<string, HoistedBundle>): string {
+  return text.replace(HOISTED_URL_RE, (url, hash: string) => {
+    const bundle = bundles.get(hash);
+    return bundle === undefined ? url : hoistedUrl(bundle.file);
   });
 }
 
