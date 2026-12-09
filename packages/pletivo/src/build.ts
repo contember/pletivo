@@ -1360,7 +1360,7 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
   const hoistedBundles = new Map<string, HoistedBundle>();
   if (referencedHashes.size > 0) {
     const tHoisted = performance.now();
-    for (const [hash, bundle] of await bundleHoistedScripts(referencedHashes, keptHashes, assetsInlineLimit, distDir)) {
+    for (const [hash, bundle] of await bundleHoistedScripts(referencedHashes, keptHashes, assetsInlineLimit, distDir, "hoisted")) {
       hoistedBundles.set(hash, bundle);
     }
     phase("hoisted bundling", tHoisted);
@@ -1379,25 +1379,32 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
   };
   // A page rendered after the bundling above may link a script it never saw (its component changed
   // outside the page's deps), or link as written one whose file it dropped as inlined.
-  const bundleLinkedBy = async (late: PageResult[]): Promise<void> => {
-    const lateHashes = new Set<string>();
-    const lateKept = new Set<string>();
+  const bundleLinkedBy = async (late: PageResult[], cssKey: string): Promise<void> => {
+    const fresh = new Set<string>();
+    const freshKept = new Set<string>();
+    // Bundled already, but dropped as inlined: bundled again for its file only, its CSS is in the sheet.
+    const refile = new Set<string>();
     for (const result of late) {
       const linked = linkedHoistedScripts(result);
-      for (const hash of linked.all) if (!hoistedBundles.has(hash)) lateHashes.add(hash);
+      for (const hash of linked.all) if (!hoistedBundles.has(hash)) fresh.add(hash);
       for (const hash of linked.asWritten) {
         const bundle = hoistedBundles.get(hash);
-        // Its file was written: kept for another link, or never inlined.
-        if (bundle !== undefined && (keptHashes.has(hash) || bundle.inline === undefined)) continue;
-        lateHashes.add(hash);
-        lateKept.add(hash);
+        if (bundle === undefined) {
+          fresh.add(hash);
+          freshKept.add(hash);
+        } else if (!keptHashes.has(hash) && bundle.inline !== undefined) {
+          refile.add(hash);
+        }
       }
     }
-    if (lateHashes.size === 0) return;
-    for (const [hash, bundle] of await bundleHoistedScripts(lateHashes, lateKept, assetsInlineLimit, distDir)) {
-      hoistedBundles.set(hash, bundle);
+    const passes: [Set<string>, Set<string>, string | null][] = [[fresh, freshKept, cssKey], [refile, refile, null]];
+    for (const [hashes, kept, key] of passes) {
+      if (hashes.size === 0) continue;
+      for (const [hash, bundle] of await bundleHoistedScripts(hashes, kept, assetsInlineLimit, distDir, key)) {
+        hoistedBundles.set(hash, bundle);
+      }
+      for (const hash of kept) keptHashes.add(hash);
     }
-    for (const hash of lateKept) keptHashes.add(hash);
   };
   // Its HTML links the files of the build that wrote it; a bundle that changed outside the page's deps
   // has a new name. Rendered now, before the CSS plan, so the CSS of what it links reaches this build's sheet.
@@ -1414,7 +1421,7 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
       dedupedResults.splice(i--, 1);
     }
   }
-  await bundleLinkedBy(rehoisted);
+  await bundleLinkedBy(rehoisted, "hoisted:rehoisted");
 
   // Bundle CSS from src/ AFTER rendering — side-effect imports of
   // `.scss` / `.sass` from components populate the scss output map
@@ -1508,7 +1515,7 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
     if (fresh) lateResults.push(fresh);
   }
   // Only a component outside the page's deps changes what these link; the CSS of a script bundled here misses this build's sheet.
-  await bundleLinkedBy(lateResults);
+  await bundleLinkedBy(lateResults, "hoisted:late");
   for (const result of lateResults) await writePage(result);
   if (cache) {
     cache.setHoistedScripts(Object.fromEntries([...hoistedBundles].flatMap(([hash, bundle]) => {
@@ -2282,6 +2289,8 @@ async function bundleHoistedScripts(
   keptHashes: Set<string>,
   inlineLimit: AssetsInlineLimit,
   distDir: string,
+  /** Where this pass records the CSS its scripts import; null records none. */
+  cssKey: string | null,
 ): Promise<Map<string, HoistedBundle>> {
   const bundles = new Map<string, HoistedBundle>();
   const entries = [...referencedHashes].flatMap((hash) => getHoistedScriptByHash(hash) ?? []);
@@ -2314,7 +2323,8 @@ async function bundleHoistedScripts(
     throw new Error(`Hoisted script bundling failed:\n${logs}`);
   }
 
-  await recordBuildCssOutputs(result.outputs, "hoisted");
+  // Per pass: a later pass must not replace an earlier one's CSS.
+  if (cssKey !== null) await recordBuildCssOutputs(result.outputs, cssKey);
 
   // Bun derives output basenames from the entrypoint specifier
   // (`pletivo:hoisted:<hash>.js`), so rename to the public URL shape.

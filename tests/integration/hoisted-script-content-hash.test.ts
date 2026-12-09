@@ -226,7 +226,15 @@ describe("hoisted script file name", () => {
 
   test("a warm build puts the CSS of a script it bundles for a late render in the stylesheet", async () => {
     const { root, motion, component } = createProject("late-css", { componentOutside: true });
+    // A page whose own script's CSS was bundled by the first pass, which a later pass must not drop.
+    fs.mkdirSync(path.join(root, "vendor"));
+    fs.writeFileSync(path.join(root, "vendor/keep.css"), ".keep-vendor-css { color: blue; }\n");
+    fs.writeFileSync(
+      path.join(root, "src/pages/c.astro"),
+      `<html><head></head><body><h1>c</h1><script>\n  import "../../vendor/keep.css";\n</script></body></html>\n`,
+    );
     await build(root, ["--incremental"]);
+    expect(pageCss(root, "c")).toContain(".keep-vendor-css");
 
     fs.writeFileSync(path.join(path.dirname(component), "extra.css"), ".late-hoisted-css { color: red; }\n");
     fs.writeFileSync(component, motionComponent("./motion", '\n  import "./extra.css";'));
@@ -234,5 +242,7 @@ describe("hoisted script file name", () => {
     await build(root, ["--incremental"]);
     expect(linkedScript(root, "a").code).toContain("motion-v2");
     expect(pageCss(root, "a")).toContain(".late-hoisted-css");
+    expect(pageCss(root, "a")).toContain(".keep-vendor-css");
+    expect(pageCss(root, "c")).toContain(".keep-vendor-css");
   }, 90_000);
 });
