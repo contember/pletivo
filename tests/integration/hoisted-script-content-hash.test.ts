@@ -22,9 +22,15 @@ afterAll(() => {
 
 /**
  * Two pages render one component whose script only imports a module. With `outside`, the module
- * sits outside the project root, where the incremental cache does not track it.
+ * sits outside the project root, where the incremental cache does not track it. With `dynamic`,
+ * the pages load the component only when they render, so cached pages never load it. With
+ * `respell`, a middleware adds an attribute to the script tag, and the build's inline limit is
+ * left at its default, under which the bundle is small enough to inline.
  */
-function createProject(name: string, outside = false): { root: string; motion: string } {
+function createProject(
+  name: string,
+  { outside = false, dynamic = false, respell = false } = {},
+): { root: string; motion: string } {
   const root = path.join(tmp, name, "project");
   const motion = outside ? path.join(tmp, name, "shared/motion.ts") : path.join(root, "src/scripts/motion.ts");
   const write = (file: string, content: string) => {
@@ -32,16 +38,27 @@ function createProject(name: string, outside = false): { root: string; motion: s
     fs.writeFileSync(path.join(root, file), content);
   };
   // No `astro/config` import: the project has no node_modules to resolve it from.
-  write("astro.config.mjs", "export default { vite: { build: { assetsInlineLimit: 0 } } };\n");
+  write("astro.config.mjs", respell ? "export default {};\n" : "export default { vite: { build: { assetsInlineLimit: 0 } } };\n");
+  if (respell) {
+    write(
+      "src/middleware.ts",
+      `export async function onRequest(_context: unknown, next: () => Promise<Response>): Promise<Response> {
+  const response = await next();
+  const html = (await response.text()).replaceAll('<script type="module" src=', '<script type="module" crossorigin src=');
+  return new Response(html, response);
+}
+`,
+    );
+  }
   const specifier = outside ? "../../../shared/motion" : "../scripts/motion";
   write("src/components/Motion.astro", `<p>motion</p>\n<script>\n  import "${specifier}";\n</script>\n`);
   fs.mkdirSync(path.dirname(motion), { recursive: true });
   fs.writeFileSync(motion, motionModule("motion-v1"));
   for (const page of ["a", "b"]) {
-    write(
-      `src/pages/${page}.astro`,
-      `---\nimport Motion from "../components/Motion.astro";\n---\n<html><body><h1>${page}</h1><Motion /></body></html>\n`,
-    );
+    const load = dynamic
+      ? `const { default: Motion } = await import("../components/Motion.astro");`
+      : `import Motion from "../components/Motion.astro";`;
+    write(`src/pages/${page}.astro`, `---\n${load}\n---\n<html><body><h1>${page}</h1><Motion /></body></html>\n`);
   }
   return { root, motion };
 }
@@ -66,7 +83,7 @@ function servedFromCache(output: string, page: string): boolean {
 /** The hoisted script URL `page` links, and the code the file at that URL holds. */
 function linkedScript(root: string, page: string): { url: string; code: string } {
   const html = fs.readFileSync(path.join(root, "dist", page, "index.html"), "utf8");
-  const urls = [...html.matchAll(/<script type="module" src="(\/_astro\/hoisted-[a-f0-9]{16}\.js)"><\/script>/g)].map((m) => m[1]);
+  const urls = [...html.matchAll(/<script type="module" (?:crossorigin )?src="(\/_astro\/hoisted-[a-f0-9]{16}\.js)"><\/script>/g)].map((m) => m[1]);
   expect(urls).toHaveLength(1);
   return { url: urls[0], code: fs.readFileSync(path.join(root, "dist", urls[0]), "utf8") };
 }
@@ -118,7 +135,7 @@ describe("hoisted script file name", () => {
   }, 90_000);
 
   test("an incremental build renders a cached page again when a module its deps do not track changes", async () => {
-    const { root, motion } = createProject("untracked", true);
+    const { root, motion } = createProject("untracked", { outside: true });
     await build(root, ["--incremental"]);
     const before = linkedScript(root, "a");
     expect(before.code).toContain("motion-v1");
@@ -131,4 +148,33 @@ describe("hoisted script file name", () => {
     expect(after.url).not.toBe(before.url);
     expect(linkedScript(root, "b")).toEqual(after);
   }, 90_000);
+
+  test("a cached page that loads its component only at render time still links a bundled file", async () => {
+    const { root } = createProject("dynamic", { dynamic: true });
+    await build(root, ["--incremental"]);
+    const first = linkedScript(root, "a");
+    expect(first.code).toContain("motion-v1");
+
+    for (let i = 0; i < 2; i++) {
+      const output = await build(root, ["--incremental"]);
+      expect(servedFromCache(output, "a")).toBe(true);
+      expect(servedFromCache(output, "b")).toBe(true);
+      expect(linkedScript(root, "a")).toEqual(first);
+      expect(linkedScript(root, "b")).toEqual(first);
+    }
+  }, 90_000);
+
+  test("a script tag a middleware respelled links the renamed file, which is kept", async () => {
+    const { root, motion } = createProject("respelled", { respell: true });
+    await build(root);
+    expect(fs.readFileSync(path.join(root, "dist/a/index.html"), "utf8")).toContain('<script type="module" crossorigin src=');
+    const before = linkedScript(root, "a");
+    expect(before.code).toContain("motion-v1");
+
+    fs.writeFileSync(motion, motionModule("motion-v2"));
+    await build(root);
+    const after = linkedScript(root, "a");
+    expect(after.code).toContain("motion-v2");
+    expect(after.url).not.toBe(before.url);
+  }, 60_000);
 });

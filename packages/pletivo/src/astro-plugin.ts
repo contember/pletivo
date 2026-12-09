@@ -177,14 +177,22 @@ export interface HoistedBundle {
  */
 export function writeHoistedScripts(html: string, bundles: ReadonlyMap<string, HoistedBundle>): string {
   const emitted = new Set<string>();
-  return html.replace(HOISTED_TAG_RE, (tag, hash: string) => {
+  const tagged = html.replace(HOISTED_TAG_RE, (tag, hash: string) => {
     if (emitted.has(hash)) return "";
     emitted.add(hash);
     const bundle = bundles.get(hash);
-    if (bundle === undefined) return tag;
+    // Its source-hash URL names no file in a build.
+    if (bundle === undefined) throw new Error(`[pletivo] hoisted script ${hash} was linked but not bundled`);
     if (bundle.inline !== undefined) return bundle.inline === "" ? "" : `<script type="module">${bundle.inline}</script>`;
     return tag.replace(hoistedUrl(hash), hoistedUrl(bundle.file));
   });
+  // A tag a middleware respelled is left as written, but must still name the renamed file.
+  return renameHoistedUrls(tagged, bundles);
+}
+
+/** Scripts `html` links other than by the tag the shim writes; those keep their file even when pages inline them. */
+export function hoistedHashesLinkedAsWritten(html: string): string[] {
+  return [...html.replace(HOISTED_TAG_RE, "").matchAll(HOISTED_URL_RE)].map((match) => match[1]);
 }
 
 /** Points every hoisted-script URL in `text` at its bundled file; the rest stays byte for byte. */
@@ -200,6 +208,11 @@ export function hoistedEntrypoint(hash: string): string {
 }
 export function hoistedUrl(hash: string): string {
   return `${HOISTED_URL_PATH}${hash}.js`;
+}
+
+/** Registers a script a cached page links, whose component this build may never load; a live entry wins. */
+export function restoreHoistedScript(entry: HoistedScriptEntry): void {
+  if (!hoistedScriptByHash.has(entry.hash)) hoistedScriptByHash.set(entry.hash, entry);
 }
 
 function setHoistedScript(id: string, entry: HoistedScriptEntry): void {
