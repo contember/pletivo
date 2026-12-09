@@ -1344,15 +1344,10 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
   // never inlined there, so they keep their file. A cached page's HTML is not read; its files are on disk.
   const keptHashes = new Set<string>();
   for (const result of dedupedResults) {
-    const linked = result.raw ? extractAll(result.html, HOISTED_URL_RE) : hoistedHashesLinkedAsWritten(result.html);
-    for (const hash of linked) keptHashes.add(hash);
-    if (result.islands || result.hoistedHashes) {
-      for (const name of result.islands ?? []) islandNames.add(name);
-      for (const hash of result.hoistedHashes ?? []) referencedHashes.add(hash);
-      continue;
-    }
-    for (const name of extractAll(result.html, ISLAND_NAME_RE)) islandNames.add(name);
-    for (const hash of extractAll(result.html, HOISTED_URL_RE)) referencedHashes.add(hash);
+    const linked = linkedHoistedScripts(result);
+    for (const hash of linked.all) referencedHashes.add(hash);
+    for (const hash of linked.asWritten) keptHashes.add(hash);
+    for (const name of result.islands ?? (result.hoistedHashes ? [] : extractAll(result.html, ISLAND_NAME_RE))) islandNames.add(name);
   }
 
   // A cached page is not rendered, so a component it reaches only at render time does not load and register its script.
@@ -1362,10 +1357,12 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
       if (script) restoreHoistedScript({ hash, code: script.code, sourceFile: script.sourceFile });
     }
   }
-  let hoistedBundles = new Map<string, HoistedBundle>();
+  const hoistedBundles = new Map<string, HoistedBundle>();
   if (referencedHashes.size > 0) {
     const tHoisted = performance.now();
-    hoistedBundles = await bundleHoistedScripts(referencedHashes, keptHashes, assetsInlineLimit, distDir);
+    for (const [hash, bundle] of await bundleHoistedScripts(referencedHashes, keptHashes, assetsInlineLimit, distDir)) {
+      hoistedBundles.set(hash, bundle);
+    }
     phase("hoisted bundling", tHoisted);
   }
 
@@ -1460,6 +1457,7 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
     }),
   );
   // Render them again from their route now that the bundle exists, so writeHtml places the markup as a full build does.
+  const lateResults: PageResult[] = [];
   for (const cached of renderLate) {
     let fresh: PageResult | null;
     if (cached.params) {
@@ -1471,8 +1469,29 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
       if (!route) throw new Error(`${cached.label}: no static route to render it again from`);
       fresh = await renderStaticRoute(route, true);
     }
-    if (fresh) await writePage(fresh);
+    if (fresh) lateResults.push(fresh);
   }
+  // A late render may link a script the bundling above never saw (its component changed outside
+  // the page's deps), or link as written one whose file it dropped as inlined. Its CSS misses this build's sheet.
+  const lateHashes = new Set<string>();
+  const lateKept = new Set<string>();
+  for (const result of lateResults) {
+    const linked = linkedHoistedScripts(result);
+    for (const hash of linked.all) if (!hoistedBundles.has(hash)) lateHashes.add(hash);
+    for (const hash of linked.asWritten) {
+      const bundle = hoistedBundles.get(hash);
+      // Its file was written: kept for another link, or never inlined.
+      if (keptHashes.has(hash) || (bundle !== undefined && bundle.inline === undefined)) continue;
+      lateHashes.add(hash);
+      lateKept.add(hash);
+    }
+  }
+  if (lateHashes.size > 0) {
+    for (const [hash, bundle] of await bundleHoistedScripts(lateHashes, lateKept, assetsInlineLimit, distDir)) {
+      hoistedBundles.set(hash, bundle);
+    }
+  }
+  for (const result of lateResults) await writePage(result);
   if (cache) {
     cache.setHoistedScripts(Object.fromEntries([...hoistedBundles].flatMap(([hash, bundle]) => {
       const script = getHoistedScriptByHash(hash);
@@ -1904,6 +1923,13 @@ function astroRequestPath(pathname: string, base: string, trailingSlash: string 
 }
 
 /** Collect capture group 1 of `regex` across `html`. Caller must reset lastIndex. */
+/** The hoisted scripts a result links, and those it links other than by the shim's tag (so never inlined there). */
+function linkedHoistedScripts(result: PageResult): { all: string[]; asWritten: string[] } {
+  const all = result.hoistedHashes ?? (result.islands ? [] : extractAll(result.html, HOISTED_URL_RE));
+  const asWritten = result.raw ? extractAll(result.html, HOISTED_URL_RE) : hoistedHashesLinkedAsWritten(result.html);
+  return { all, asWritten };
+}
+
 function extractAll(html: string, regex: RegExp): string[] {
   const out: string[] = [];
   regex.lastIndex = 0;

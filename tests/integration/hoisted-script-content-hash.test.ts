@@ -25,14 +25,17 @@ afterAll(() => {
  * sits outside the project root, where the incremental cache does not track it. With `dynamic`,
  * the pages load the component only when they render, so cached pages never load it. With
  * `respell`, a middleware adds an attribute to the script tag, and the build's inline limit is
- * left at its default, under which the bundle is small enough to inline.
+ * left at its default, under which the bundle is small enough to inline. With `componentOutside`,
+ * the component itself sits outside the project root next to the module.
  */
 function createProject(
   name: string,
-  { outside = false, dynamic = false, respell = false } = {},
-): { root: string; motion: string } {
+  { outside = false, dynamic = false, respell = false, componentOutside = false } = {},
+): { root: string; motion: string; component: string } {
   const root = path.join(tmp, name, "project");
-  const motion = outside ? path.join(tmp, name, "shared/motion.ts") : path.join(root, "src/scripts/motion.ts");
+  const shared = path.join(tmp, name, "shared");
+  const motion = outside || componentOutside ? path.join(shared, "motion.ts") : path.join(root, "src/scripts/motion.ts");
+  const component = componentOutside ? path.join(shared, "Motion.astro") : path.join(root, "src/components/Motion.astro");
   const write = (file: string, content: string) => {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.writeFileSync(path.join(root, file), content);
@@ -50,17 +53,23 @@ function createProject(
 `,
     );
   }
-  const specifier = outside ? "../../../shared/motion" : "../scripts/motion";
-  write("src/components/Motion.astro", `<p>motion</p>\n<script>\n  import "${specifier}";\n</script>\n`);
+  const specifier = componentOutside ? "./motion" : outside ? "../../../shared/motion" : "../scripts/motion";
+  fs.mkdirSync(path.dirname(component), { recursive: true });
+  fs.writeFileSync(component, motionComponent(specifier));
   fs.mkdirSync(path.dirname(motion), { recursive: true });
   fs.writeFileSync(motion, motionModule("motion-v1"));
+  const componentSpecifier = componentOutside ? "../../../shared/Motion.astro" : "../components/Motion.astro";
   for (const page of ["a", "b"]) {
     const load = dynamic
-      ? `const { default: Motion } = await import("../components/Motion.astro");`
-      : `import Motion from "../components/Motion.astro";`;
+      ? `const { default: Motion } = await import("${componentSpecifier}");`
+      : `import Motion from "${componentSpecifier}";`;
     write(`src/pages/${page}.astro`, `---\n${load}\n---\n<html><body><h1>${page}</h1><Motion /></body></html>\n`);
   }
-  return { root, motion };
+  return { root, motion, component };
+}
+
+function motionComponent(specifier: string, extra = ""): string {
+  return `<p>motion</p>\n<script>\n  import "${specifier}";${extra}\n</script>\n`;
 }
 
 function motionModule(marker: string): string {
@@ -177,4 +186,33 @@ describe("hoisted script file name", () => {
     expect(after.code).toContain("motion-v2");
     expect(after.url).not.toBe(before.url);
   }, 60_000);
+
+  test("a warm build re-renders a cached page with a respelled tag and keeps the file it links", async () => {
+    const { root, motion } = createProject("respelled-warm", { respell: true, outside: true });
+    await build(root, ["--incremental"]);
+    const before = linkedScript(root, "a");
+
+    fs.writeFileSync(motion, motionModule("motion-v2"));
+    const output = await build(root, ["--incremental"]);
+    expect(servedFromCache(output, "a")).toBe(false);
+    const after = linkedScript(root, "a");
+    expect(after.code).toContain("motion-v2");
+    expect(after.url).not.toBe(before.url);
+    expect(linkedScript(root, "b")).toEqual(after);
+  }, 90_000);
+
+  test("a warm build bundles a script that changed in a component outside the project root", async () => {
+    const { root, motion, component } = createProject("component-outside", { componentOutside: true });
+    await build(root, ["--incremental"]);
+    const before = linkedScript(root, "a");
+    expect(before.code).toContain("motion-v1");
+
+    fs.writeFileSync(component, motionComponent("./motion", "\n  document.documentElement.dataset.edited = 'script-v2';"));
+    fs.writeFileSync(motion, motionModule("motion-v2"));
+    await build(root, ["--incremental"]);
+    const after = linkedScript(root, "a");
+    expect(after.code).toContain("motion-v2");
+    expect(after.code).toContain("script-v2");
+    expect(linkedScript(root, "b")).toEqual(after);
+  }, 90_000);
 });
