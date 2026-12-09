@@ -63,7 +63,7 @@ function createProject(
     const load = dynamic
       ? `const { default: Motion } = await import("${componentSpecifier}");`
       : `import Motion from "${componentSpecifier}";`;
-    write(`src/pages/${page}.astro`, `---\n${load}\n---\n<html><body><h1>${page}</h1><Motion /></body></html>\n`);
+    write(`src/pages/${page}.astro`, `---\n${load}\n---\n<html><head></head><body><h1>${page}</h1><Motion /></body></html>\n`);
   }
   return { root, motion, component };
 }
@@ -95,6 +95,14 @@ function linkedScript(root: string, page: string): { url: string; code: string }
   const urls = [...html.matchAll(/<script type="module" (?:crossorigin )?src="(\/_astro\/hoisted-[a-f0-9]{16}\.js)"><\/script>/g)].map((m) => m[1]);
   expect(urls).toHaveLength(1);
   return { url: urls[0], code: fs.readFileSync(path.join(root, "dist", urls[0]), "utf8") };
+}
+
+/** Every stylesheet `page` links or inlines, joined. */
+function pageCss(root: string, page: string): string {
+  const html = fs.readFileSync(path.join(root, "dist", page, "index.html"), "utf8");
+  const linked = [...html.matchAll(/<link rel="stylesheet" href="([^"]+\.css)"/g)].map((m) => fs.readFileSync(path.join(root, "dist", m[1]), "utf8"));
+  const inline = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]);
+  return [...linked, ...inline].join("\n");
 }
 
 function hoistedFiles(root: string): string[] {
@@ -134,7 +142,7 @@ describe("hoisted script file name", () => {
     // Only page b renders again; page a is restored from the cache and must still resolve.
     fs.writeFileSync(
       path.join(root, "src/pages/b.astro"),
-      `---\nimport Motion from "../components/Motion.astro";\n---\n<html><body><h1>b, edited</h1><Motion /></body></html>\n`,
+      `---\nimport Motion from "../components/Motion.astro";\n---\n<html><head></head><body><h1>b, edited</h1><Motion /></body></html>\n`,
     );
     const output = await build(root, ["--incremental"]);
     expect(servedFromCache(output, "a")).toBe(true);
@@ -214,5 +222,27 @@ describe("hoisted script file name", () => {
     expect(after.code).toContain("motion-v2");
     expect(after.code).toContain("script-v2");
     expect(linkedScript(root, "b")).toEqual(after);
+  }, 90_000);
+
+  test("a warm build puts the CSS of a script it bundles for a late render in the stylesheet", async () => {
+    const { root, motion, component } = createProject("late-css", { componentOutside: true });
+    // A page whose own script's CSS was bundled by the first pass, which a later pass must not drop.
+    fs.mkdirSync(path.join(root, "vendor"));
+    fs.writeFileSync(path.join(root, "vendor/keep.css"), ".keep-vendor-css { color: blue; }\n");
+    fs.writeFileSync(
+      path.join(root, "src/pages/c.astro"),
+      `<html><head></head><body><h1>c</h1><script>\n  import "../../vendor/keep.css";\n</script></body></html>\n`,
+    );
+    await build(root, ["--incremental"]);
+    expect(pageCss(root, "c")).toContain(".keep-vendor-css");
+
+    fs.writeFileSync(path.join(path.dirname(component), "extra.css"), ".late-hoisted-css { color: red; }\n");
+    fs.writeFileSync(component, motionComponent("./motion", '\n  import "./extra.css";'));
+    fs.writeFileSync(motion, motionModule("motion-v2"));
+    await build(root, ["--incremental"]);
+    expect(linkedScript(root, "a").code).toContain("motion-v2");
+    expect(pageCss(root, "a")).toContain(".late-hoisted-css");
+    expect(pageCss(root, "a")).toContain(".keep-vendor-css");
+    expect(pageCss(root, "c")).toContain(".keep-vendor-css");
   }, 90_000);
 });
