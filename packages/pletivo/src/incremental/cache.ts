@@ -24,12 +24,24 @@ const { version: PLETIVO_VERSION } = require_("../../package.json") as { version
 // cached by version 7 would drop the CSS of modules its render imported dynamically.
 // Bumped to 9: `dynamicCss` became `dynamicModules` and the cache-level `dynamicNodes`, the
 // graph modules themselves, so a cached page's CSS lands in the same group and order as in a full build.
-export const CACHE_SCHEMA_VERSION = 9;
+// Bumped to 10: added the cache-level `hoistedScripts`. A page cached by version 9 links its
+// hoisted scripts by their source hash, a file the build no longer writes.
+export const CACHE_SCHEMA_VERSION = 10;
 
 /** A framework component export an `<astro-island>` hydrates. */
 export interface CachedAstroIsland {
   componentPath: string;
   exportName: string;
+}
+
+/** A hoisted script as the last build bundled it, so a cached page's script is bundled even when its component does not load. */
+export interface CachedHoistedScript {
+  /** The bundle's file hash, `_astro/hoisted-<file>.js`. */
+  file: string;
+  /** The `.astro` file the script's relative imports resolve from. */
+  sourceFile: string;
+  /** The type-stripped script source. */
+  code: string;
 }
 
 /** The stylesheet markup `writeHtml` put before `</head>`, so a cached page's can be swapped. */
@@ -186,6 +198,8 @@ export interface PletivoCache {
   dynamicNodes: Record<string, GraphNodeItem[]>;
   /** A compiled framework component's `<style>` text, by its in-memory stylesheet path, once for every kept node importing it. */
   virtualCss: Record<string, string>;
+  /** The hoisted scripts the last build bundled, by the script's hash; every page in `dist/` links these files. */
+  hoistedScripts: Record<string, CachedHoistedScript>;
   /** Kept when the render cache is invalidated: it describes `dist/`, which survives that. */
   routeOutputs: RouteOutputs | null;
 }
@@ -222,6 +236,7 @@ export class CacheStore {
       dynamicRoutes: {},
       dynamicNodes: {},
       virtualCss: {},
+      hoistedScripts: {},
       routeOutputs: null,
     };
 
@@ -252,10 +267,11 @@ export class CacheStore {
           parsed.virtualCss = {};
         }
         const dynamicNodes = parseDynamicNodes(parsed.dynamicNodes);
+        const hoistedScripts = parseHoistedScripts(parsed.hoistedScripts);
         const routes: Record<string, unknown> = parsed.routes;
         // The restore walks these; a malformed one makes the build cold instead of crashing it.
-        if (dynamicNodes !== null && Object.values(routes).every(listsDynamicModules)) {
-          return new CacheStore(dir, outDir, { ...parsed, dynamicNodes, routeOutputs });
+        if (dynamicNodes !== null && hoistedScripts !== null && Object.values(routes).every(listsDynamicModules)) {
+          return new CacheStore(dir, outDir, { ...parsed, dynamicNodes, hoistedScripts, routeOutputs });
         }
       }
       return new CacheStore(dir, outDir, { ...empty, routeOutputs });
@@ -281,6 +297,7 @@ export class CacheStore {
       dynamicRoutes: {},
       dynamicNodes: {},
       virtualCss: {},
+      hoistedScripts: {},
       routeOutputs: null,
     });
   }
@@ -347,6 +364,22 @@ export class CacheStore {
   setVirtualCss(file: string, css: string): void {
     if (this.data.virtualCss[file] === css) return;
     this.data.virtualCss[file] = css;
+    this.dirty = true;
+  }
+
+  /** Hoisted script `hash` as the last build bundled it. */
+  hoistedScript(hash: string): CachedHoistedScript | undefined {
+    return this.data.hoistedScripts[hash];
+  }
+
+  /** Replaces the record with this build's bundles, which cover every script a page in `dist/` links. */
+  setHoistedScripts(scripts: Record<string, CachedHoistedScript>): void {
+    const prev = this.data.hoistedScripts;
+    const keys = Object.keys(scripts);
+    const same = (a: CachedHoistedScript | undefined, b: CachedHoistedScript) =>
+      a !== undefined && a.file === b.file && a.sourceFile === b.sourceFile && a.code === b.code;
+    if (keys.length === Object.keys(prev).length && keys.every((hash) => same(prev[hash], scripts[hash]))) return;
+    this.data.hoistedScripts = scripts;
     this.dirty = true;
   }
 
@@ -439,6 +472,18 @@ function parseRouteOutputs(value: unknown): RouteOutputs | null {
     parsed.push(file);
   }
   return { outDir, files: parsed };
+}
+
+function parseHoistedScripts(value: unknown): Record<string, CachedHoistedScript> | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const scripts: Record<string, CachedHoistedScript> = {};
+  for (const [hash, script] of Object.entries(value)) {
+    if (typeof script !== "object" || script === null || !("file" in script) || !("sourceFile" in script) || !("code" in script)) return null;
+    const { file, sourceFile, code } = script;
+    if (typeof file !== "string" || typeof sourceFile !== "string" || typeof code !== "string") return null;
+    scripts[hash] = { file, sourceFile, code };
+  }
+  return scripts;
 }
 
 function parseDynamicNodes(value: unknown): Record<string, GraphNodeItem[]> | null {

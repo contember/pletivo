@@ -25,7 +25,7 @@ import { extractAstroScopes, resolveScopedStyleStrategy } from "@pletivo/core/as
 import { registerProjectSourcePlugin } from "./project-source-plugin";
 import { bundleRenderedIslands, setupAstroRenderers } from "./astro-renderers";
 import { installImportMetaEnv } from "./import-meta-env";
-import { configureScopedStyleStrategy, registerAstroPlugin, getAstroCssForPage, clearAstroCss, getAllHoistedScripts, clearHoistedScripts, hoistedScriptBunPlugin, hoistedEntrypoint, inlineHoistedScripts, HOISTED_URL_RE } from "./astro-plugin";
+import { configureScopedStyleStrategy, registerAstroPlugin, getAstroCssForPage, clearAstroCss, getHoistedScriptByHash, restoreHoistedScript, clearHoistedScripts, hoistedScriptBunPlugin, hoistedEntrypoint, writeHoistedScripts, renameHoistedUrls, hoistedHashesLinkedAsWritten, HOISTED_URL_RE, type HoistedBundle } from "./astro-plugin";
 import { configureMarkdown, resolveMarkdownOptions } from "@pletivo/core/content/markdown";
 import { assertPageLayoutSupported } from "./markdown-page";
 import { registerMdxPlugin, configureMdx, resolveMdxOptions } from "./mdx-plugin";
@@ -1340,25 +1340,29 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
   // final stylesheet.
   const islandNames = new Set<string>();
   const referencedHashes = new Set<string>();
-  // Endpoint output is written verbatim, never inlined, so its scripts keep their file.
-  const rawHashes = new Set<string>();
+  // Scripts linked other than by the shim's tag (endpoint output, a tag a middleware respelled) are
+  // never inlined there, so they keep their file. A cached page's HTML is not read; its files are on disk.
+  const keptHashes = new Set<string>();
   for (const result of dedupedResults) {
-    if (result.islands || result.hoistedHashes) {
-      for (const name of result.islands ?? []) islandNames.add(name);
-      for (const hash of result.hoistedHashes ?? []) referencedHashes.add(hash);
-      continue;
-    }
-    for (const name of extractAll(result.html, ISLAND_NAME_RE)) islandNames.add(name);
-    for (const hash of extractAll(result.html, HOISTED_URL_RE)) {
-      referencedHashes.add(hash);
-      if (result.raw) rawHashes.add(hash);
-    }
+    const linked = linkedHoistedScripts(result);
+    for (const hash of linked.all) referencedHashes.add(hash);
+    for (const hash of linked.asWritten) keptHashes.add(hash);
+    for (const name of result.islands ?? (result.hoistedHashes ? [] : extractAll(result.html, ISLAND_NAME_RE))) islandNames.add(name);
   }
 
-  let inlinedScripts = new Map<string, string>();
+  // A cached page is not rendered, so a component it reaches only at render time does not load and register its script.
+  if (cache) {
+    for (const hash of referencedHashes) {
+      const script = cache.hoistedScript(hash);
+      if (script) restoreHoistedScript({ hash, code: script.code, sourceFile: script.sourceFile });
+    }
+  }
+  const hoistedBundles = new Map<string, HoistedBundle>();
   if (referencedHashes.size > 0) {
     const tHoisted = performance.now();
-    inlinedScripts = await bundleHoistedScripts(referencedHashes, rawHashes, assetsInlineLimit, distDir);
+    for (const [hash, bundle] of await bundleHoistedScripts(referencedHashes, keptHashes, assetsInlineLimit, distDir)) {
+      hoistedBundles.set(hash, bundle);
+    }
     phase("hoisted bundling", tHoisted);
   }
 
@@ -1403,17 +1407,18 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
   const writePage = async (result: PageResult): Promise<void> => {
     if (cache) await removeOtherKindOutput(result.outPath, result.raw === true);
     if (result.raw) {
-      // Endpoint output — bytes as produced. writeHtml would rewrite asset
-      // refs and, lacking a </head>, prepend the page <style> block.
-      const size = Buffer.byteLength(result.html, "utf-8");
+      // Endpoint output — bytes as produced, but for the hoisted-script files it links. writeHtml
+      // would rewrite asset refs and, lacking a </head>, prepend the page <style> block.
+      const body = renameHoistedUrls(result.html, hoistedBundles);
+      const size = Buffer.byteLength(body, "utf-8");
       await fs.mkdir(path.dirname(result.outPath), { recursive: true });
-      await fs.writeFile(result.outPath, result.html);
+      await fs.writeFile(result.outPath, body);
       totalSize += size;
       renderedCount++;
       console.log(`  ${result.label} → ${path.relative(projectRoot, result.outPath)} (${formatSize(size)})`);
       return;
     }
-    const { size, cssHead } = await writeHtml(result.outPath, inlineHoistedScripts(result.html, inlinedScripts), base, stylesheetsForPage(cssBundle, result.pageEntry), publicManifest, pageScript, result.renderedModules, result.tsxStyles, result.entryFile, result.partial);
+    const { size, cssHead } = await writeHtml(result.outPath, writeHoistedScripts(result.html, hoistedBundles), base, stylesheetsForPage(cssBundle, result.pageEntry), publicManifest, pageScript, result.renderedModules, result.tsxStyles, result.entryFile, result.partial);
     totalSize += size;
     renderedCount++;
     // Now that we know the final byte count and CSS markup, patch them onto
@@ -1427,11 +1432,16 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
     }
     console.log(`  ${result.label} → ${path.relative(projectRoot, result.outPath)} (${formatSize(size)})`);
   };
-  // Cached pages whose stylesheet markup can't be swapped in place.
+  // Cached pages whose stylesheet markup can't be swapped in place, or whose hoisted scripts were bundled anew.
   const renderLate: PageResult[] = [];
   await Promise.all(
     dedupedResults.map(async (result) => {
       if (result.source !== "cached") return await writePage(result);
+      // Its HTML links the files of the build that wrote it; a bundle that changed outside the page's deps has a new name.
+      if (result.hoistedHashes?.some((hash) => cache?.hoistedScript(hash)?.file !== hoistedBundles.get(hash)?.file)) {
+        renderLate.push(result);
+        return;
+      }
       if (result.cachedCssHead === undefined) throw new Error(`${result.label}: cached page has no stylesheet markup in the cache`);
       const refreshed = await refreshCachedCssHead(result.outPath, result.cachedCssHead, result.cachedSize ?? 0, base, stylesheetsForPage(cssBundle, result.pageEntry));
       if (!refreshed) {
@@ -1447,6 +1457,7 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
     }),
   );
   // Render them again from their route now that the bundle exists, so writeHtml places the markup as a full build does.
+  const lateResults: PageResult[] = [];
   for (const cached of renderLate) {
     let fresh: PageResult | null;
     if (cached.params) {
@@ -1458,7 +1469,34 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
       if (!route) throw new Error(`${cached.label}: no static route to render it again from`);
       fresh = await renderStaticRoute(route, true);
     }
-    if (fresh) await writePage(fresh);
+    if (fresh) lateResults.push(fresh);
+  }
+  // A late render may link a script the bundling above never saw (its component changed outside
+  // the page's deps), or link as written one whose file it dropped as inlined. Its CSS misses this build's sheet.
+  const lateHashes = new Set<string>();
+  const lateKept = new Set<string>();
+  for (const result of lateResults) {
+    const linked = linkedHoistedScripts(result);
+    for (const hash of linked.all) if (!hoistedBundles.has(hash)) lateHashes.add(hash);
+    for (const hash of linked.asWritten) {
+      const bundle = hoistedBundles.get(hash);
+      // Its file was written: kept for another link, or never inlined.
+      if (bundle !== undefined && (keptHashes.has(hash) || bundle.inline === undefined)) continue;
+      lateHashes.add(hash);
+      lateKept.add(hash);
+    }
+  }
+  if (lateHashes.size > 0) {
+    for (const [hash, bundle] of await bundleHoistedScripts(lateHashes, lateKept, assetsInlineLimit, distDir)) {
+      hoistedBundles.set(hash, bundle);
+    }
+  }
+  for (const result of lateResults) await writePage(result);
+  if (cache) {
+    cache.setHoistedScripts(Object.fromEntries([...hoistedBundles].flatMap(([hash, bundle]) => {
+      const script = getHoistedScriptByHash(hash);
+      return script ? [[hash, { file: bundle.file, sourceFile: script.sourceFile, code: script.code }]] : [];
+    })));
   }
   phase("writeHtml all pages", tWrite);
   flushProfile("writeHtml");
@@ -1884,6 +1922,13 @@ function astroRequestPath(pathname: string, base: string, trailingSlash: string 
   return `${basePath === "/" ? "" : basePath}/${clean}${ending}`;
 }
 
+/** The hoisted scripts a result links, and those it links other than by the shim's tag (so never inlined there). */
+function linkedHoistedScripts(result: PageResult): { all: string[]; asWritten: string[] } {
+  const all = result.hoistedHashes ?? (result.islands ? [] : extractAll(result.html, HOISTED_URL_RE));
+  const asWritten = result.raw ? extractAll(result.html, HOISTED_URL_RE) : hoistedHashesLinkedAsWritten(result.html);
+  return { all, asWritten };
+}
+
 /** Collect capture group 1 of `regex` across `html`. Caller must reset lastIndex. */
 function extractAll(html: string, regex: RegExp): string[] {
   const out: string[] = [];
@@ -2211,18 +2256,18 @@ function inlinableScript(code: string, filePath: string, limit: AssetsInlineLimi
 }
 
 /**
- * Bundles the referenced hoisted scripts; returns hash → code for those to inline.
- * An inlined script keeps its file only when an endpoint (`rawHashes`) links it.
+ * Bundles the referenced hoisted scripts, each named by its output, so a change to any module it
+ * imports gives it a new URL. An inlined script keeps its file only when something links it as written (`keptHashes`).
  */
 async function bundleHoistedScripts(
   referencedHashes: Set<string>,
-  rawHashes: Set<string>,
+  keptHashes: Set<string>,
   inlineLimit: AssetsInlineLimit,
   distDir: string,
-): Promise<Map<string, string>> {
-  const inlined = new Map<string, string>();
-  const entries = getAllHoistedScripts().filter((e) => referencedHashes.has(e.hash));
-  if (entries.length === 0) return inlined;
+): Promise<Map<string, HoistedBundle>> {
+  const bundles = new Map<string, HoistedBundle>();
+  const entries = [...referencedHashes].flatMap((hash) => getHoistedScriptByHash(hash) ?? []);
+  if (entries.length === 0) return bundles;
 
   const astroOutDir = path.join(distDir, "_astro");
   await fs.mkdir(astroOutDir, { recursive: true });
@@ -2266,20 +2311,24 @@ async function bundleHoistedScripts(
     if (!m) continue;
     const hash = m[1];
     const size = output.size;
-    const finalPath = path.join(astroOutDir, `hoisted-${hash}.js`);
     const code = await output.text();
+    // The script's own hash is mixed in, so two scripts that bundle alike keep a URL each and both run.
+    const file = Bun.hash(`${hash}\0${code}`).toString(16).padStart(16, "0");
+    const finalPath = path.join(astroOutDir, `hoisted-${file}.js`);
     if (inlinableScript(code, path.relative(distDir, finalPath), inlineLimit)) {
-      inlined.set(hash, code.trim());
-      console.log(`  hoisted-${hash} inlined (${formatSize(size)})`);
-      if (!rawHashes.has(hash)) {
+      bundles.set(hash, { file, inline: code.trim() });
+      console.log(`  hoisted-${file} inlined (${formatSize(size)})`);
+      if (!keptHashes.has(hash)) {
         await fs.rm(output.path, { force: true });
         continue;
       }
+    } else {
+      bundles.set(hash, { file });
     }
     await fs.rename(output.path, finalPath);
-    console.log(`  _astro/hoisted-${hash}.js (${formatSize(size)})`);
+    console.log(`  _astro/hoisted-${file}.js (${formatSize(size)})`);
   }
-  return inlined;
+  return bundles;
 }
 
 async function bundleIslands(

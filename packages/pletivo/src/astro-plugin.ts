@@ -162,19 +162,44 @@ export const HOISTED_URL_RE = /\/_astro\/hoisted-([a-f0-9]+)\.js/g;
 /** A hoisted-script tag as the astro shim's `renderScript` writes it, under any base prefix. */
 const HOISTED_TAG_RE = /<script type="module" src="[^"]*\/_astro\/hoisted-([a-f0-9]+)\.js"><\/script>/g;
 
+/** What the build made of a hoisted script, keyed by the script's hash in the rendered HTML. */
+export interface HoistedBundle {
+  /** Hash of the bundled output, which names `_astro/hoisted-<file>.js`. */
+  file: string;
+  /** Code pages inline instead of linking the file; empty drops the tag. */
+  inline?: string;
+}
+
 /**
- * Keeps the first tag per script, as Astro emits each once per page, and inlines those in
- * `inlined` (an empty bundle drops its tag). Dedupes the written HTML, not render calls:
- * pletivo also renders slot fallbacks and children it may discard.
+ * Keeps the first tag per script, as Astro emits each once per page, and inlines it or points
+ * it at its bundled file. Dedupes the written HTML, not render calls: pletivo also renders slot
+ * fallbacks and children it may discard.
  */
-export function inlineHoistedScripts(html: string, inlined: ReadonlyMap<string, string>): string {
+export function writeHoistedScripts(html: string, bundles: ReadonlyMap<string, HoistedBundle>): string {
   const emitted = new Set<string>();
-  return html.replace(HOISTED_TAG_RE, (tag, hash: string) => {
+  const tagged = html.replace(HOISTED_TAG_RE, (tag, hash: string) => {
     if (emitted.has(hash)) return "";
     emitted.add(hash);
-    const code = inlined.get(hash);
-    if (code === undefined) return tag;
-    return code === "" ? "" : `<script type="module">${code}</script>`;
+    const bundle = bundles.get(hash);
+    // Its source-hash URL names no file in a build.
+    if (bundle === undefined) throw new Error(`[pletivo] hoisted script ${hash} was linked but not bundled`);
+    if (bundle.inline !== undefined) return bundle.inline === "" ? "" : `<script type="module">${bundle.inline}</script>`;
+    return tag.replace(hoistedUrl(hash), hoistedUrl(bundle.file));
+  });
+  // A tag a middleware respelled is left as written, but must still name the renamed file.
+  return renameHoistedUrls(tagged, bundles);
+}
+
+/** Scripts `html` links other than by the tag the shim writes; those keep their file even when pages inline them. */
+export function hoistedHashesLinkedAsWritten(html: string): string[] {
+  return [...html.replace(HOISTED_TAG_RE, "").matchAll(HOISTED_URL_RE)].map((match) => match[1]);
+}
+
+/** Points every hoisted-script URL in `text` at its bundled file; the rest stays byte for byte. */
+export function renameHoistedUrls(text: string, bundles: ReadonlyMap<string, HoistedBundle>): string {
+  return text.replace(HOISTED_URL_RE, (url, hash: string) => {
+    const bundle = bundles.get(hash);
+    return bundle === undefined ? url : hoistedUrl(bundle.file);
   });
 }
 
@@ -183,6 +208,11 @@ export function hoistedEntrypoint(hash: string): string {
 }
 export function hoistedUrl(hash: string): string {
   return `${HOISTED_URL_PATH}${hash}.js`;
+}
+
+/** Registers a script a cached page links, whose component this build may never load; a live entry wins. */
+export function restoreHoistedScript(entry: HoistedScriptEntry): void {
+  if (!hoistedScriptByHash.has(entry.hash)) hoistedScriptByHash.set(entry.hash, entry);
 }
 
 function setHoistedScript(id: string, entry: HoistedScriptEntry): void {

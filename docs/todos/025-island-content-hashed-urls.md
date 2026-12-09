@@ -24,14 +24,11 @@ depends on the checkout's depth. None of them is hashed from the bundled code.
 The render needs the URLs, so they are fixed before the bundle exists. Chunks shared
 between entries are content-hashed by Bun (`chunk-<hash>.js`).
 
-Hoisted scripts have the same gap. `_astro/hoisted-<hash>.js` hashes the path
-of the `.astro` file relative to the working directory (POSIX separators), the
-script's index in it and its type-stripped `<script>` source (`astro-plugin.ts`).
-The CLI and the dev server run from the project root, so the name does not
-depend on where the project is checked out; a file outside the checkout, reached
-through `../` segments, still gets a name that depends on the checkout's depth.
-It is still not a content hash: the bundle inlines the modules that script
-imports, so a changed import keeps the URL.
+Hoisted scripts no longer have this gap: the build names `_astro/hoisted-<hash>.js`
+by its bundled output (and the script's own id, so two scripts that bundle alike
+keep a file each), and rewrites the tags in the rendered HTML and endpoint output.
+An `--incremental` build renders a cached page again when a script it links got a
+new name. Dev still serves them under a source-derived URL, with `no-cache`.
 
 Astro names these files by content, as Vite does. So a host that serves
 `/_astro/*` as `immutable`, as Astro's own output allows, can serve a stale
@@ -41,15 +38,16 @@ or fails to hydrate the island if the chunks it imports are gone.
 
 A deploy that changes none of that code is unaffected.
 
-**The risk is unverified.** No site is known to combine pletivo-built islands, or
-hoisted scripts that import modules, with `immutable` caching of `/_astro/*`.
+**The risk is unverified.** No site is known to combine pletivo-built islands
+with `immutable` caching of `/_astro/*`.
 Checked on 2026-11-17:
 - a production site built by `pletivo build` sets no cache rule for `/_astro/*`;
 - a production site that serves `/_astro/*` as `immutable` builds with Astro.
 
 Either one changing would make the risk real. Until this is fixed, the README
 tells hosts to serve every `/_astro/*.js` except `chunk-<hash>.js` (`^chunk-[a-z0-9]{8}\.js$`,
-not `chunk-*`, which also matches an island named `chunk-…`) with `no-cache`. A CDN purge alone
+not `chunk-*`, which also matches an island named `chunk-…`) and `hoisted-<hash>.js`
+(`^hoisted-[a-f0-9]{16}\.js$`) with `no-cache`. A CDN purge alone
 cannot evict a browser's `immutable` copy.
 
 ## Island `uid` follows the checkout's location, as in Astro
@@ -73,14 +71,8 @@ when it compares two checkouts.
 
 ## When to come back
 
-When a site has framework islands or hoisted scripts built by pletivo *and*
-serves `/_astro/*` as `immutable` (or needs to). Hoisted scripts look cheaper
-(not probed):
-- the build bundles them before writing pages, and already rewrites their tags in
-  the rendered HTML (`inlineHoistedScripts`, which inlines small ones);
-- so a content hash may need only that rewrite, the same `--incremental` refresh
-  for cached pages, and a rewrite of endpoint output, which is written verbatim
-  today.
+When a site has framework islands built by pletivo *and* serves `/_astro/*` as
+`immutable` (or needs to).
 
 ## Option A: bundle before the render
 
