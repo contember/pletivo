@@ -1366,6 +1366,56 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
     phase("hoisted bundling", tHoisted);
   }
 
+  /** Renders a cached page again from its route; null when the route no longer yields it. */
+  const renderAgain = async (cached: PageResult): Promise<PageResult | null> => {
+    if (cached.params) {
+      const renderSlug = dynamicSlugRenderers.get(cached.file);
+      if (!renderSlug) throw new Error(`${cached.label}: no dynamic route to render it again from`);
+      return await renderSlug(cached.params, true);
+    }
+    const route = staticRoutes.find((r) => r.file === cached.file);
+    if (!route) throw new Error(`${cached.label}: no static route to render it again from`);
+    return await renderStaticRoute(route, true);
+  };
+  // A page rendered after the bundling above may link a script it never saw (its component changed
+  // outside the page's deps), or link as written one whose file it dropped as inlined.
+  const bundleLinkedBy = async (late: PageResult[]): Promise<void> => {
+    const lateHashes = new Set<string>();
+    const lateKept = new Set<string>();
+    for (const result of late) {
+      const linked = linkedHoistedScripts(result);
+      for (const hash of linked.all) if (!hoistedBundles.has(hash)) lateHashes.add(hash);
+      for (const hash of linked.asWritten) {
+        const bundle = hoistedBundles.get(hash);
+        // Its file was written: kept for another link, or never inlined.
+        if (bundle !== undefined && (keptHashes.has(hash) || bundle.inline === undefined)) continue;
+        lateHashes.add(hash);
+        lateKept.add(hash);
+      }
+    }
+    if (lateHashes.size === 0) return;
+    for (const [hash, bundle] of await bundleHoistedScripts(lateHashes, lateKept, assetsInlineLimit, distDir)) {
+      hoistedBundles.set(hash, bundle);
+    }
+    for (const hash of lateKept) keptHashes.add(hash);
+  };
+  // Its HTML links the files of the build that wrote it; a bundle that changed outside the page's deps
+  // has a new name. Rendered now, before the CSS plan, so the CSS of what it links reaches this build's sheet.
+  const rehoisted: PageResult[] = [];
+  for (let i = 0; i < dedupedResults.length; i++) {
+    const result = dedupedResults[i];
+    if (result.source !== "cached") continue;
+    if (!result.hoistedHashes?.some((hash) => cache?.hoistedScript(hash)?.file !== hoistedBundles.get(hash)?.file)) continue;
+    const fresh = await renderAgain(result);
+    if (fresh) {
+      dedupedResults[i] = fresh;
+      rehoisted.push(fresh);
+    } else {
+      dedupedResults.splice(i--, 1);
+    }
+  }
+  await bundleLinkedBy(rehoisted);
+
   // Bundle CSS from src/ AFTER rendering — side-effect imports of
   // `.scss` / `.sass` from components populate the scss output map
   // during page rendering, and hoisted-script CSS imports are collected
@@ -1432,16 +1482,11 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
     }
     console.log(`  ${result.label} → ${path.relative(projectRoot, result.outPath)} (${formatSize(size)})`);
   };
-  // Cached pages whose stylesheet markup can't be swapped in place, or whose hoisted scripts were bundled anew.
+  // Cached pages whose stylesheet markup can't be swapped in place.
   const renderLate: PageResult[] = [];
   await Promise.all(
     dedupedResults.map(async (result) => {
       if (result.source !== "cached") return await writePage(result);
-      // Its HTML links the files of the build that wrote it; a bundle that changed outside the page's deps has a new name.
-      if (result.hoistedHashes?.some((hash) => cache?.hoistedScript(hash)?.file !== hoistedBundles.get(hash)?.file)) {
-        renderLate.push(result);
-        return;
-      }
       if (result.cachedCssHead === undefined) throw new Error(`${result.label}: cached page has no stylesheet markup in the cache`);
       const refreshed = await refreshCachedCssHead(result.outPath, result.cachedCssHead, result.cachedSize ?? 0, base, stylesheetsForPage(cssBundle, result.pageEntry));
       if (!refreshed) {
@@ -1459,38 +1504,11 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
   // Render them again from their route now that the bundle exists, so writeHtml places the markup as a full build does.
   const lateResults: PageResult[] = [];
   for (const cached of renderLate) {
-    let fresh: PageResult | null;
-    if (cached.params) {
-      const renderSlug = dynamicSlugRenderers.get(cached.file);
-      if (!renderSlug) throw new Error(`${cached.label}: no dynamic route to render it again from`);
-      fresh = await renderSlug(cached.params, true);
-    } else {
-      const route = staticRoutes.find((r) => r.file === cached.file);
-      if (!route) throw new Error(`${cached.label}: no static route to render it again from`);
-      fresh = await renderStaticRoute(route, true);
-    }
+    const fresh = await renderAgain(cached);
     if (fresh) lateResults.push(fresh);
   }
-  // A late render may link a script the bundling above never saw (its component changed outside
-  // the page's deps), or link as written one whose file it dropped as inlined. Its CSS misses this build's sheet.
-  const lateHashes = new Set<string>();
-  const lateKept = new Set<string>();
-  for (const result of lateResults) {
-    const linked = linkedHoistedScripts(result);
-    for (const hash of linked.all) if (!hoistedBundles.has(hash)) lateHashes.add(hash);
-    for (const hash of linked.asWritten) {
-      const bundle = hoistedBundles.get(hash);
-      // Its file was written: kept for another link, or never inlined.
-      if (bundle !== undefined && (keptHashes.has(hash) || bundle.inline === undefined)) continue;
-      lateHashes.add(hash);
-      lateKept.add(hash);
-    }
-  }
-  if (lateHashes.size > 0) {
-    for (const [hash, bundle] of await bundleHoistedScripts(lateHashes, lateKept, assetsInlineLimit, distDir)) {
-      hoistedBundles.set(hash, bundle);
-    }
-  }
+  // Only a component outside the page's deps changes what these link; the CSS of a script bundled here misses this build's sheet.
+  await bundleLinkedBy(lateResults);
   for (const result of lateResults) await writePage(result);
   if (cache) {
     cache.setHoistedScripts(Object.fromEntries([...hoistedBundles].flatMap(([hash, bundle]) => {
