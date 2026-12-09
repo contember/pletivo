@@ -237,5 +237,5 @@ describe("astro:i18n virtual module", () => {
 function middlewareContext(pathname: string) {
   const url = new URL(pathname, "http://localhost:4321");
   const rewrite = (target: string) => Promise.resolve(new Response(`rewritten to ${target}`));
-  return createMiddlewareContext({ url, rewrite }, {}, pathname, () => null);
+  return createMiddlewareContext({ url, rewrite }, {}, pathname, () => ({ params: {}, routePattern: "/404" }));
 }

@@ -43,7 +43,7 @@ export type MiddlewareHandler = (
 
 /**
  * Set by the host on the context: the route a rewritten URL renders, whose params and pattern a
- * `sequence` step passes on to the next one, as Astro's does. Null when no route matches.
+ * `sequence` step passes on to the next one, as Astro's does: the 404 route's when none matches.
  */
 export const REWRITE_ROUTE = Symbol.for("pletivo.middleware.rewriteRoute");
 
@@ -52,7 +52,7 @@ export interface RewrittenRoute {
   routePattern: string;
 }
 
-type RewriteRoute = (url: URL) => RewrittenRoute | null;
+type RewriteRoute = (url: URL) => RewrittenRoute;
 
 /**
  * The context Astro gives middleware for a page. Its request, locals and cookies are set on
@@ -83,6 +83,7 @@ export function createMiddlewareContext(
     cookies,
     site: pageContext.site,
     generator: "pletivo",
+    originPathname: pageContext.originPathname ?? new URL(request.url).pathname,
     currentLocale: pageContext.currentLocale,
     preferredLocale: pageContext.preferredLocale,
     preferredLocaleList: pageContext.preferredLocaleList ?? [],
@@ -132,9 +133,9 @@ export function sequence(...handlers: (MiddlewareHandler | undefined | null)[]):
           current.request = request;
           current.url = new URL(request.url);
           const routeAt = Reflect.get(current, REWRITE_ROUTE);
-          const route = isRewriteRoute(routeAt) ? routeAt(current.url) : null;
+          const route = isRewriteRoute(routeAt) ? routeAt(current.url) : undefined;
           current.params = route?.params ?? {};
-          if (route !== null) current.routePattern = route.routePattern;
+          if (route !== undefined) current.routePattern = route.routePattern;
         }
         const response = await apply(index + 1, current);
         if (response instanceof Response) return response;
@@ -187,4 +188,158 @@ function middlewareNotAResponse(): Error {
 
 function isRewriteRoute(value: unknown): value is RewriteRoute {
   return typeof value === "function";
+}
+
+/** Astro's `CreateContext`: what `createContext` builds a middleware context from. */
+export interface CreateContext {
+  request: Request;
+  params?: Record<string, string | undefined>;
+  userDefinedLocales?: string[];
+  defaultLocale: string;
+  locals?: Record<string, unknown>;
+}
+
+/** Where Astro's adapters leave a request's locals for `createContext` to find. */
+const CLIENT_LOCALS = Symbol.for("astro.locals");
+
+/** Where Astro keeps the path a rewritten request was first made for. */
+const ORIGIN_PATHNAME = Symbol.for("astro.originPathname");
+
+/** Astro's `getOriginPathname`: the path before any rewrite, else the request's own. */
+function originPathnameOf(request: Request): string {
+  const origin = Reflect.get(request, ORIGIN_PATHNAME);
+  return typeof origin === "string" && origin !== "" ? decodeURIComponent(origin) : new URL(request.url).pathname;
+}
+
+/**
+ * Astro's `createContext` from `astro/middleware`: a middleware context for a request outside a
+ * render, as an edge middleware gets it. Its `rewrite` answers an empty response.
+ */
+export function createContext({
+  request,
+  params = {},
+  userDefinedLocales = [],
+  defaultLocale = "",
+  locals,
+}: CreateContext): MiddlewareContext {
+  const url = new URL(request.url);
+  let preferredLocale: string | undefined;
+  let preferredLocaleList: string[] | undefined;
+  let currentLocale: string | undefined;
+  const context: MiddlewareContext = {
+    cookies: new AstroCookies(request),
+    request,
+    params,
+    site: undefined,
+    generator: "pletivo",
+    props: {},
+    rewrite: () => Promise.resolve(new Response(null)),
+    routePattern: "",
+    redirect: (path: string, status?: number) => new Response(null, { status: status || 302, headers: { Location: path } }),
+    isPrerendered: false,
+    get preferredLocale() {
+      if (preferredLocale !== undefined) return preferredLocale;
+      const first = acceptedEntries(request, userDefinedLocales)[0];
+      return (preferredLocale = first === undefined || first === "*" ? undefined : matchingLocales(first, userDefinedLocales)[0]);
+    },
+    get preferredLocaleList() {
+      return (preferredLocaleList ??= acceptedLocales(request, userDefinedLocales));
+    },
+    get currentLocale() {
+      return (currentLocale ??= localeInPath(url.pathname, userDefinedLocales, defaultLocale));
+    },
+    url,
+    get originPathname() {
+      return originPathnameOf(request);
+    },
+    get clientAddress(): string {
+      const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+      if (!forwarded) throw new Error("`Astro.clientAddress` is only available on pages that are server-rendered.");
+      return forwarded;
+    },
+    get locals(): Record<string, unknown> {
+      const value: unknown = locals ?? Reflect.get(request, CLIENT_LOCALS);
+      if (value === undefined) return {};
+      if (!isRecord(value)) {
+        throw new Error("`locals` can only be assigned to an object. Other values like numbers, strings, etc. are not accepted.");
+      }
+      return value;
+    },
+    set locals(_value: Record<string, unknown>) {
+      throw new Error("`locals` can not be assigned directly.");
+    },
+  };
+  return context;
+}
+
+/**
+ * Astro's `trySerializeLocals`: `locals` as JSON, refused when anything in it is not a plain value,
+ * such as a function, a `Map` or a `Date`.
+ */
+export function trySerializeLocals(value: unknown): string {
+  if (isLocalsSerializable(value)) return JSON.stringify(value);
+  throw new Error("The passed value can't be serialized.");
+}
+
+function isLocalsSerializable(value: unknown): boolean {
+  if (value === null || typeof value === "string" || typeof value === "number" || typeof value === "boolean") return true;
+  if (Array.isArray(value)) return true;
+  return isPlainObject(value) && Object.values(value).every(isLocalsSerializable);
+}
+
+/** An object whose prototype is the root prototype of its realm, or none. */
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null) return false;
+  const proto: object | null = Object.getPrototypeOf(value);
+  if (proto === null) return true;
+  let base: object = proto;
+  for (let next: object | null = Object.getPrototypeOf(base); next !== null; next = Object.getPrototypeOf(base)) {
+    base = next;
+  }
+  return proto === base;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function normalizeLocale(locale: string): string {
+  return locale.replaceAll("_", "-").toLowerCase();
+}
+
+/** Astro's `computePreferredLocaleList` over string locales: `Accept-Language` by quality, configured ones only. */
+function acceptedLocales(request: Request, locales: string[]): string[] {
+  const entries = acceptedEntries(request, locales);
+  if (entries.length === 1 && entries[0] === "*") return [...locales];
+  return entries.flatMap((entry) => matchingLocales(entry, locales));
+}
+
+function matchingLocales(entry: string, locales: string[]): string[] {
+  return locales.filter((locale) => normalizeLocale(locale) === normalizeLocale(entry));
+}
+
+/** `Accept-Language` entries that are a configured locale or `*`, by quality, as Astro sorts them. */
+function acceptedEntries(request: Request, locales: string[]): string[] {
+  const header = request.headers.get("Accept-Language");
+  if (!header) return [];
+  const normalized = locales.map(normalizeLocale);
+  const accepted = (header === "*" ? ["*"] : header.split(",")).map((entry) => {
+    const [name = "", quality] = entry.split(";").map((part) => part.trim());
+    const value = quality?.startsWith("q=") ? Number.parseFloat(quality.slice(2)) : undefined;
+    return { locale: name, quality: value === undefined || Number.isNaN(value) || value > 1 ? undefined : value };
+  });
+  return accepted
+    .filter((entry) => entry.locale === "*" || normalized.includes(normalizeLocale(entry.locale)))
+    .sort((a, b) => (a.quality && b.quality ? Math.sign(b.quality - a.quality) : 0))
+    .map((entry) => entry.locale);
+}
+
+/** Astro's `computeCurrentLocale` over string locales: the first path segment that is one, else the default. */
+function localeInPath(pathname: string, locales: string[], defaultLocale: string): string | undefined {
+  for (const part of pathname.split("/")) {
+    const segment = part.endsWith(".html") ? part.slice(0, -5) : part;
+    const found = locales.find((locale) => segment.includes(locale) && normalizeLocale(locale) === normalizeLocale(segment));
+    if (found !== undefined) return found;
+  }
+  return locales.find((locale) => locale === defaultLocale);
 }

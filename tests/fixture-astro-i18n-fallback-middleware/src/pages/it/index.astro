@@ -1,0 +1,4 @@
+---
+const { runs } = Astro.locals;
+---
+<html><body><h1>it</h1><p>{Astro.url.pathname} {Astro.currentLocale} {Astro.originPathname}</p><p>{runs.join(" | ")}</p></body></html>

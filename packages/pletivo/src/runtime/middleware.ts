@@ -1,1 +1,1 @@
-export { defineMiddleware, sequence } from "@pletivo/runtime/middleware";
+export { createContext, defineMiddleware, sequence, trySerializeLocals } from "@pletivo/runtime/middleware";

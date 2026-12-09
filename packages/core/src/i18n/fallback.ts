@@ -26,7 +26,6 @@ import { findRoute, routePath, type Route, type StaticPath, type RouteParams } f
 import type { ResolvedI18nConfig, ResolvedI18nLocale } from "./config";
 import { detectRouteLocale } from "./route-expansion";
 import { fallbackChain, shouldAppendForwardSlash } from "./helpers";
-
 export interface FallbackEmission {
   /** Source route whose component gets rendered for rewrite mode. */
   sourceRoute: Route;
@@ -39,6 +38,10 @@ export interface FallbackEmission {
   sourceProps: Record<string, unknown>;
   /** Relative URL pathname (no leading slash) where this emission renders. */
   targetPathname: string;
+  /** Astro's fallback route at `targetPathname`, as a route pattern (`/it/[slug]`); what its middleware sees. */
+  routePattern: string;
+  /** The source page's own URL pathname, no leading slash: what Astro's i18n middleware rewrites to. */
+  sourcePathname: string;
   /**
    * `Astro.currentLocale` override for rewrite mode. Undefined for
    * pure redirect emissions where the destination page provides its
@@ -187,6 +190,8 @@ function generateLocaleFallbacks(
 
       const newPrefix = includePrefix ? targetLocale.path : "";
 
+      const { hasLocaleInPath } = detectRouteLocale(sourceRoute, i18n);
+      const routePattern = `/${rewriteRouteWithPrefix(sourceRoute, newPrefix, patternParams(sourceRoute), hasLocaleInPath)}`;
       if (sourceRoute.isDynamic) {
         const paths = dynamicPaths.get(sourceRoute.file) ?? [];
         for (const sp of paths) {
@@ -195,7 +200,8 @@ function generateLocaleFallbacks(
               sourceRoute,
               sp.params,
               sp.props ?? {},
-              rewriteRouteWithPrefix(sourceRoute, newPrefix, sp.params, detectRouteLocale(sourceRoute, i18n).hasLocaleInPath),
+              rewriteRouteWithPrefix(sourceRoute, newPrefix, sp.params, hasLocaleInPath),
+              routePattern,
               targetLocale.code,
               i18n.routing.fallbackType,
               input,
@@ -209,6 +215,7 @@ function generateLocaleFallbacks(
             {},
             {},
             targetPathname,
+            routePattern,
             targetLocale.code,
             i18n.routing.fallbackType,
             input,
@@ -226,29 +233,33 @@ function makeFallbackEmission(
   sourceParams: RouteParams,
   sourceProps: Record<string, unknown>,
   targetPathname: string,
+  routePattern: string,
   targetLocaleCode: string,
   mode: "rewrite" | "redirect",
   input: FallbackGeneratorInput,
 ): FallbackEmission {
+  // Both modes point at the source route's *actual* URL, materialized
+  // with the same params the source would emit to.
+  const sourcePathname = materializeRoute(sourceRoute, sourceParams);
   if (mode === "rewrite") {
     return {
       sourceRoute,
       sourceParams,
       sourceProps,
       targetPathname,
+      routePattern,
+      sourcePathname,
       targetLocale: targetLocaleCode,
       mode,
     };
   }
-  // Redirect mode points at the source route's *actual* URL. We
-  // reconstruct it by materializing the source's pathname with the
-  // same params the source would emit to.
-  const sourcePathname = materializeRoute(sourceRoute, sourceParams);
   return {
     sourceRoute,
     sourceParams,
     sourceProps,
     targetPathname,
+    routePattern,
+    sourcePathname,
     targetLocale: undefined,
     mode,
     redirectTo: redirectUrl(input, sourcePathname),
@@ -269,6 +280,8 @@ function generateDefaultLocaleRedirects(
       sourceParams: {},
       sourceProps: {},
       targetPathname: "",
+      routePattern: "/",
+      sourcePathname: materializeRoute(source, {}),
       targetLocale: undefined,
       mode: "redirect",
       redirectTo: redirectUrl(input, i18n.rawDefaultLocale),
@@ -289,6 +302,16 @@ function rootRedirectSource(routes: Route[], i18n: ResolvedI18nConfig): Route | 
 }
 
 // ── Path utilities ──────────────────────────────────────────────────
+
+/** A route's params as their pattern placeholders (`[slug]`, `[...rest]`), to print the route's pattern. */
+function patternParams(route: Route): RouteParams {
+  const params: RouteParams = {};
+  for (const segment of route.segments) {
+    if (segment.type === "param") params[segment.value] = `[${segment.value}]`;
+    else if (segment.type === "rest") params[segment.value] = `[...${segment.value}]`;
+  }
+  return params;
+}
 
 function materializeRoute(
   route: Route,
@@ -345,6 +368,8 @@ export interface FallbackMatch {
   mode: "rewrite" | "redirect";
   /** For redirect mode: destination URL the dev server should 302 to. */
   redirectTo?: string;
+  /** The source page's path, no leading slash: what Astro's i18n middleware rewrites to. */
+  sourcePathname: string;
 }
 
 /**
@@ -422,6 +447,7 @@ export function resolveFallbackRoute(
           targetLocale: targetLocale.code,
           mode: "redirect",
           redirectTo: joinUrl(base, sourcePathname),
+          sourcePathname,
         };
       }
       return {
@@ -429,6 +455,7 @@ export function resolveFallbackRoute(
         params: match.params,
         targetLocale: targetLocale.code,
         mode: "rewrite",
+        sourcePathname,
       };
     }
   }

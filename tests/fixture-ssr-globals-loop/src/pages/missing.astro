@@ -1,4 +1,4 @@
 ---
-// Rewrite to a route that doesn't exist must error, not render blank.
+// A rewrite to a route that doesn't exist renders the 404 page, not a blank one.
 return Astro.rewrite("/no-such-route");
 ---

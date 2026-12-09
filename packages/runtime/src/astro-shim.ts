@@ -128,7 +128,7 @@ export type RewritePayload = string | URL | Request;
  * Resolves a rewrite target to a Response. Supplied by dev.ts / build.ts. `request` is the
  * payload when it was a `Request`, which Astro renders the target with as it is.
  */
-export type RewriteHandler = (pathname: string, request?: Request) => Promise<Response | null>;
+export type RewriteHandler = (pathname: string, request?: Request) => Promise<Response>;
 
 /** Hop limit before a chain of rewrites is treated as a cycle. */
 export const MAX_REWRITE_DEPTH = 5;
@@ -154,11 +154,8 @@ export function pageRewrite(pageContext: PageContext): (payload: RewritePayload)
           `no route resolver was provided.`,
       );
     }
-    const out = await pageContext.rewrite(target, payload instanceof Request ? payload : undefined);
-    if (!out) {
-      throw new Error(`Astro.rewrite("${target}") matched no route.`);
-    }
-    return out;
+    // A path no route matches renders the 404 page, as in Astro: a host always answers.
+    return await pageContext.rewrite(target, payload instanceof Request ? payload : undefined);
   };
 }
 
@@ -352,6 +349,8 @@ export interface PageContext {
   clientAddress?: string;
   /** The project's `compressHTML`, for the page `Astro.redirect` turns into. Default true, as Astro's. */
   compressHTML?: boolean;
+  /** `Astro.originPathname`: the path before any rewrite, without the base. Defaults to `url`'s path. */
+  originPathname?: string;
 }
 
 type SlotFn = (...args: unknown[]) => unknown;
@@ -431,6 +430,7 @@ function makeResult(pageContext: PageContext = {}): AstroResult {
         site: normalizedPageContext.site,
         params: normalizedPageContext.params || {},
         generator: "pletivo",
+        originPathname: normalizedPageContext.originPathname ?? new URL(request.url).pathname,
         currentLocale: normalizedPageContext.currentLocale,
         preferredLocale: normalizedPageContext.preferredLocale,
         preferredLocaleList: normalizedPageContext.preferredLocaleList ?? [],

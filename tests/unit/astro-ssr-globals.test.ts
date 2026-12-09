@@ -327,17 +327,6 @@ describe("Astro.rewrite", () => {
     expect(html).toBe("<h1>Target</h1>");
   });
 
-  test("throws when the target matches no route", async () => {
-    const page = createComponent(async (result, props, slots) => {
-      await result.createAstro(props, slots).rewrite("/nope");
-      return createHtml("");
-    }, "page");
-
-    await expect(
-      renderAstroPage(page, {}, { rewrite: async () => null }),
-    ).rejects.toThrow('Astro.rewrite("/nope") matched no route');
-  });
-
   test("throws when no resolver was provided", async () => {
     const page = createComponent(async (result, props, slots) => {
       await result.createAstro(props, slots).rewrite("/nope");

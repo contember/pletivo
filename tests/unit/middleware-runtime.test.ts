@@ -11,7 +11,8 @@ function context(pathname = "/", params: Record<string, string | undefined> = {}
     { url: new URL(pathname, "http://localhost"), params },
     {},
     "/",
-    (url) => (url.pathname.startsWith("/item/") ? { params: { id: url.pathname.split("/")[2] }, routePattern: "/item/[id]" } : null),
+    // As the hosts: a path no route matches renders the 404 route.
+    (url) => (url.pathname.startsWith("/item/") ? { params: { id: url.pathname.split("/")[2] }, routePattern: "/item/[id]" } : { params: {}, routePattern: "/404" }),
   );
 }
 
@@ -68,7 +69,7 @@ test("a rewrite in an earlier step moves the context and carries to the page", a
 
 test("the context shares request, locals and cookies with the page context", () => {
   const pageContext = { url: new URL("http://localhost/a") };
-  const c = createMiddlewareContext(pageContext, {}, "/a", () => null);
+  const c = createMiddlewareContext(pageContext, {}, "/a", () => ({ params: {}, routePattern: "/404" }));
   c.locals.x = 1;
   expect(Reflect.get(pageContext, "locals")).toEqual({ x: 1 });
   expect(Reflect.get(pageContext, "request")).toBe(c.request);
