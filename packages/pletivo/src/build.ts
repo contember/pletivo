@@ -1481,7 +1481,7 @@ async function buildWithContentRuntime(projectRoot: string, config: PletivoConfi
     for (const hash of linked.asWritten) {
       const bundle = hoistedBundles.get(hash);
       // Its file was written: kept for another link, or never inlined.
-      if (keptHashes.has(hash) || (bundle !== undefined && bundle.inline === undefined)) continue;
+      if (bundle !== undefined && (keptHashes.has(hash) || bundle.inline === undefined)) continue;
       lateHashes.add(hash);
       lateKept.add(hash);
     }
@@ -1922,7 +1922,6 @@ function astroRequestPath(pathname: string, base: string, trailingSlash: string 
   return `${basePath === "/" ? "" : basePath}/${clean}${ending}`;
 }
 
-/** Collect capture group 1 of `regex` across `html`. Caller must reset lastIndex. */
 /** The hoisted scripts a result links, and those it links other than by the shim's tag (so never inlined there). */
 function linkedHoistedScripts(result: PageResult): { all: string[]; asWritten: string[] } {
   const all = result.hoistedHashes ?? (result.islands ? [] : extractAll(result.html, HOISTED_URL_RE));
@@ -1930,6 +1929,7 @@ function linkedHoistedScripts(result: PageResult): { all: string[]; asWritten: s
   return { all, asWritten };
 }
 
+/** Collect capture group 1 of `regex` across `html`. Caller must reset lastIndex. */
 function extractAll(html: string, regex: RegExp): string[] {
   const out: string[] = [];
   regex.lastIndex = 0;
