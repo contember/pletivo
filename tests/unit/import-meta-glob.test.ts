@@ -6,6 +6,7 @@ import {
   IMPORT_META_GLOB_PATTERN,
   importMetaGlobBases,
   importMetaGlobDeepBases,
+  importMetaGlobNamesDotEntry,
   rewriteAstroGlobs,
 } from "@pletivo/core/import-meta-glob";
 
@@ -152,6 +153,16 @@ describe("import.meta.glob, compiled", () => {
     expect(expand(`import.meta.glob("./.cfg/*.ts")`)).toEqual(["./.cfg/a.ts"]);
     expect(expand(`import.meta.glob("./**/*.ts")`)).toEqual(["./sub/c.ts", "./y.ts"]);
     expect(expand(`import.meta.glob(["./**/*.ts", "!./sub/*.ts"])`)).toEqual(["./y.ts"]);
+  });
+
+  test("a brace that spans directories names only the dot entries in its alternatives", () => {
+    const names = (patterns: string[]) => {
+      const entered = importMetaGlobNamesDotEntry({ patterns }, "src/x.ts");
+      return [".storybook", ".git", ".cache", ".x", ".hidden.ts"].filter(entered);
+    };
+    expect(names(["/{.storybook/preview,src/x}.ts"])).toEqual([".storybook"]);
+    expect(names(["./{sub/{.x,lib},a}/*.ts"])).toEqual([".x"]);
+    expect(names(["./{a/b,.*}/*.ts"])).toEqual([".storybook", ".git", ".cache", ".x", ".hidden.ts"]);
   });
 
   test("legacy as: raw and url give the default export, import: * the whole module", () => {
