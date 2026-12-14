@@ -241,11 +241,14 @@ test("dev redirects an i18n fallback after the middleware, keeping the path's sl
   const project = await copyFixture(fallbackFixture, "tmp-astro-mw-fallback-dev-redirect-");
   const server = await startDevServer({ cwd: project, args: ["--no-restart"], env: { ...process.env, FALLBACK_TYPE: "redirect" } });
   try {
-    const answers = await fetchAll(server.url, ["/it/start/", "/it/start", "/it/start/?q=1"]);
+    const answers = await fetchAll(server.url, ["/it/start/", "/it/start", "/it/start/?q=1", "/it/nope/", "/it/nope?q=1"]);
     expect(Object.fromEntries(Object.entries(answers).map(([key, { status, location }]) => [key, { status, location }]))).toEqual({
       "/it/start/": { status: 302, location: "/start/" },
       "/it/start": { status: 302, location: "/start" },
       "/it/start/?q=1": { status: 302, location: "/start/?q=1" },
+      // Astro's i18n middleware redirects the 404 route too, whether or not a page exists there.
+      "/it/nope/": { status: 302, location: "/nope/" },
+      "/it/nope?q=1": { status: 302, location: "/nope?q=1" },
     });
   } finally {
     await server.stop();

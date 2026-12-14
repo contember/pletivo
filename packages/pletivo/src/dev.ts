@@ -55,6 +55,7 @@ import { setUrlAssetMode } from "./url-asset";
 import { serveSourceCssAssetsInDev } from "./css-assets";
 import { setBase, withBase, stripBase } from "@pletivo/runtime/base";
 import {
+  resolveFallbackRedirect,
   resolveFallbackRoute,
   resolveDefaultLocaleRedirect,
 } from "@pletivo/core/i18n/fallback";
@@ -1463,12 +1464,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
           });
         }
 
-        const fallback = resolveFallbackRoute(
-          routePath,
-          routes,
-          i18n,
-          astroBase,
-        );
+        const fallback = resolveFallbackRoute(routePath, routes, i18n, astroBase) ?? resolveFallbackRedirect(routePath, i18n, astroBase);
         if (fallback) {
           // As Astro's dev server: the path renders the 404 route, through the middleware, and Astro's
           // i18n middleware swaps the locale in the requested path, so its trailing slash stays.

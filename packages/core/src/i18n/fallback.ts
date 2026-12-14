@@ -463,6 +463,38 @@ export function resolveFallbackRoute(
   return null;
 }
 
+/** A redirect-mode fallback for a path no page answers, with or without a source page. */
+export interface FallbackRedirect {
+  targetLocale: string;
+  mode: "redirect";
+  redirectTo: string;
+  /** The path under the fallback locale, no leading slash. */
+  sourcePathname: string;
+}
+
+/**
+ * Where Astro's i18n middleware redirects a path under a fallback locale that the 404 route
+ * answers: the same path under the locale it falls back to, whether or not a page is there.
+ */
+export function resolveFallbackRedirect(
+  pathname: string,
+  i18n: ResolvedI18nConfig,
+  base: string,
+): FallbackRedirect | null {
+  if (i18n.routing.fallbackType !== "redirect" || i18n.routing.manual) return null;
+  const cleaned = pathname.replace(/^\/+|\/+$/g, "");
+  const firstSlash = cleaned.indexOf("/");
+  const firstSegment = firstSlash === -1 ? cleaned : cleaned.slice(0, firstSlash);
+  const rest = firstSlash === -1 ? "" : cleaned.slice(firstSlash + 1);
+  const targetLocale = i18n.byPath.get(firstSegment);
+  const sourceCode = targetLocale && i18n.fallback[targetLocale.code];
+  const sourceLocale = sourceCode ? i18n.byCode.get(sourceCode) : undefined;
+  if (!targetLocale || !sourceLocale) return null;
+  const unprefixed = sourceLocale.code === i18n.defaultLocale.code && !i18n.routing.prefixDefaultLocale;
+  const sourcePathname = unprefixed ? rest : rest ? `${sourceLocale.path}/${rest}` : sourceLocale.path;
+  return { targetLocale: targetLocale.code, mode: "redirect", redirectTo: joinUrl(base, sourcePathname), sourcePathname };
+}
+
 /**
  * The redirect a request for the root gets under `redirectToDefaultLocale`, as the static
  * build's: to the default locale's index. Any other path is not redirected.
