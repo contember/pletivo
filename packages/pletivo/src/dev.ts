@@ -124,18 +124,22 @@ function colorize(text: string, code: string): string {
   return `\x1b[${code}m${text}\x1b[0m`;
 }
 
-/** A path's segments after its first (the locale's), joined. */
-function afterFirstSegment(pathname: string): string {
-  return pathname.replace(/^\/+|\/+$/g, "").split("/").slice(1).join("/");
+/** A path's segments, without its leading and trailing slashes. */
+function pathSegments(pathname: string): string[] {
+  return pathname.replace(/^\/+|\/+$/g, "").split("/");
 }
 
 /**
- * An i18n fallback's redirect target, which ends in the decoded routing path's tail, with that tail
- * spelled as the request sent it: a Location keeps the request's escapes, as Astro's does.
+ * An i18n fallback's redirect target, which ends in the decoded routing path's segments after the
+ * locale's, with those segments spelled as the request sent them: a Location keeps the request's
+ * escapes, as Astro's does. Taken from the end of the raw path, so the base needs no matching there;
+ * `decodeURI` keeps `%2F`, so both paths have as many segments.
  */
 function fallbackLocation(redirectTo: string, routePath: string, url: URL): string {
-  const decodedRest = afterFirstSegment(routePath);
-  const rawRest = afterFirstSegment(stripBase(url.pathname) ?? url.pathname);
+  const rest = pathSegments(routePath).slice(1);
+  if (rest.length === 0) return encodeURI(redirectTo);
+  const decodedRest = rest.join("/");
+  const rawRest = pathSegments(url.pathname).slice(-rest.length).join("/");
   return encodeURI(redirectTo.slice(0, redirectTo.length - decodedRest.length)) + rawRest;
 }
 
