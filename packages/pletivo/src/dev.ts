@@ -1609,8 +1609,11 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
 
   // Watch for file changes
   const srcDir = path.join(projectRoot, config.srcDir);
-  /** A project source changed: under srcDir, or outside it where a loaded module reaches. */
-  const onSourceChange = (absPath: string) =>
+  /**
+   * A project source changed: under srcDir, or outside it where a loaded module reaches or a
+   * collection's base lies (`content`).
+   */
+  const onSourceChange = (absPath: string, content = false) =>
     runWithBunContentRuntime(async () => {
       // Relative to srcDir: what the srcDir-only checks below match. Outside it, none does.
       const filename = path.relative(srcDir, absPath);
@@ -1640,7 +1643,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       const clients = sockets.size + sseClients.size + pollWaiters.size;
       console.log(`  ${path.relative(projectRoot, absPath)} changed → ${hmrType} update (${clients} clients)`);
 
-      if (filename.startsWith("content/") || /^content\.config\.(ts|mts|mjs|js)$/.test(filename)) {
+      if (content || filename.startsWith("content/") || /^content\.config\.(ts|mts|mjs|js)$/.test(filename)) {
         await initCollections(projectRoot, config.srcDir, collectionsOptionsFor(astroHost?.config));
       }
 
@@ -1678,8 +1681,8 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
   // Content that lives OUTSIDE `src/` — e.g. a project-root `content/` dir referenced by a
   // collection's `glob({ base })` — is invisible to the srcDir watcher above, so a CMS or
   // external write there never invalidates the collection cache and the preview keeps serving
-  // stale entries. Watch each such content root's top-level project dir; on a change, drop the
-  // collection cache (initCollections) and reload the page so getCollection re-reads from disk.
+  // stale entries. Watch each such content root's top-level project dir; a change there is a source
+  // change that also drops the collection cache (initCollections), so getCollection re-reads from disk.
   const watchedContentRoots = new Set<string>();
   for (const baseDir of getContentBaseDirs(projectRoot)) {
     const rel = path.relative(projectRoot, baseDir);
@@ -1688,20 +1691,12 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
     if (!top || top === "." || top === config.srcDir) continue; // srcDir is already watched
     const rootDir = path.join(projectRoot, top);
     if (watchedContentRoots.has(rootDir) || !fs.existsSync(rootDir)) continue;
-    watchedContentRoots.add(rootDir);
     try {
-      watch(rootDir, { recursive: true }, async (_event, filename) =>
-        runWithBunContentRuntime(async () => {
-          if (!filename || filename.includes("_tmp_")) return;
-          await initCollections(projectRoot, config.srcDir, collectionsOptionsFor(astroHost?.config)); // clears the collection cache
-          if (astroHost) {
-            const absPath = path.join(rootDir, filename);
-            astroHost.server.watcher.emit(fs.existsSync(absPath) ? "change" : "unlink", absPath);
-          }
-          await retrySetup(true);
-          broadcastHmr(JSON.stringify({ type: "html" }));
-        }),
-      );
+      watch(rootDir, { recursive: true }, (_event, filename) => {
+        if (!filename || filename.includes("_tmp_")) return;
+        return onSourceChange(path.join(rootDir, filename), true);
+      });
+      watchedContentRoots.add(rootDir);
       console.log(`  watching ${top}/ for content changes`);
     } catch {
       // dir vanished between existsSync and watch
@@ -1709,10 +1704,10 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
   }
 
   // Project files outside srcDir that the loaded modules reach, watched as pages load them. A
-  // collection root's watcher only reloads collections, so a module or glob there is still ours.
+  // collection root's watcher handles every source change under it, so it is covered.
   projectWatch = createProjectWatch({
     projectRoot,
-    covered: [srcDir, publicDir],
+    covered: [srcDir, publicDir, ...watchedContentRoots],
     ignored: [path.resolve(projectRoot, config.outDir)],
     onChange: (file) => void onSourceChange(file),
   });
