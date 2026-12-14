@@ -2,7 +2,9 @@
   // A Worker. `bun` stays in `types` only for node's types, which
   // `nodejs_compat` provides at run time; no DOM lib, workerd has its own.
   "extends": "../../../tsconfig.json",
-  "include": ["src/**/*.ts", "../src/astro-wasm.d.ts"],
+  // jsx-runtime is listed because TS 7 adds its implicit import only to JSX
+  // files; this keeps packages/runtime checked without the DOM lib.
+  "include": ["src/**/*.ts", "../src/astro-wasm.d.ts", "../../runtime/src/jsx-runtime.ts"],
   "exclude": [],
   "compilerOptions": {
     "allowImportingTsExtensions": true,
