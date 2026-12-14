@@ -6,7 +6,7 @@
   ],
   "scripts": {
     "package:pletivo": "bun scripts/package-pletivo.ts",
-    "typecheck": "tsc --noEmit -p packages/pletivo/tsconfig.json && tsc --noEmit -p tsconfig.json && tsc --noEmit -p packages/workers/tsconfig.json && tsc --noEmit -p packages/workers/tsconfig.workerd.json && tsc --noEmit -p packages/workers/example/tsconfig.json && tsc --noEmit -p packages/workers/example-playground/tsconfig.json"
+    "typecheck": "tsrs --noEmit -p packages/pletivo/tsconfig.json && tsrs --noEmit -p tsconfig.json && tsrs --noEmit -p packages/workers/tsconfig.json && tsrs --noEmit -p packages/workers/tsconfig.workerd.json && tsrs --noEmit -p packages/workers/example/tsconfig.json && tsrs --noEmit -p packages/workers/example-playground/tsconfig.json"
   },
   "devDependencies": {
     "@astrojs/compiler": "3.0.1",
@@ -31,6 +31,7 @@
     "react-dom": "18.3.1",
     "solid-js": "1.9.10",
     "svelte": "5.46.1",
+    "tsrs": "0.22.0-ts7.1.0-beta",
     "typescript": "~5.9.3",
     "vue": "3.5.26",
     "zod": "^4"

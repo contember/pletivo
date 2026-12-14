@@ -11,6 +11,9 @@
     "jsxImportSource": "pletivo",
     "strict": true,
     "skipLibCheck": true,
+    // TS 5.9's default, pinned because TS 7 (tsrs) turns it on: test fixtures
+    // import CSS and deliberately unresolvable modules for side effects.
+    "noUncheckedSideEffectImports": false,
     // Same pin as packages/pletivo/tsconfig.json — without it TS auto-includes
     // every @types package it can find by walking up past the repo root, which
     // pulls in a parent directory's @types/react and replaces pletivo's JSX
