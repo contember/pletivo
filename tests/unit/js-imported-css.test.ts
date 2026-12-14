@@ -10,6 +10,7 @@ import {
   configureJsImportedCss,
   dynamicGraphOf,
   getJsImportedCssOutput,
+  recordBuildCssOutputs,
   restoreDynamicGraph,
   setVirtualCss,
 } from "../../packages/pletivo/src/js-imported-css";
@@ -31,6 +32,24 @@ describe("JS-imported CSS collection", () => {
   afterEach(async () => {
     clearJsImportedCss();
     await fs.rm(root, { recursive: true, force: true });
+  });
+
+  test("CSS of several entrypoints of one Bun build is recorded in entry order, whatever order Bun lists it in", async () => {
+    const output = (name: string, css: string) => ({
+      path: path.join(root, "out", name),
+      type: "text/css;charset=utf-8",
+      text: async () => css,
+      arrayBuffer: async () => new TextEncoder().encode(css).buffer,
+    });
+    const a = output("pletivo:hoisted:aaaa.css", ".x{color:red}");
+    const b = output("pletivo:hoisted:bbbb.css", ".x{color:blue}");
+    const sheets: string[] = [];
+    for (const outputs of [[a, b], [b, a]]) {
+      await recordBuildCssOutputs(outputs, "hoisted");
+      sheets.push(await getJsImportedCssOutput());
+    }
+    expect(sheets[0]).toMatch(/red[^]*blue/);
+    expect(sheets[1]).toBe(sheets[0]!);
   });
 
   test("clears transitive static import cache after a JS edit", async () => {

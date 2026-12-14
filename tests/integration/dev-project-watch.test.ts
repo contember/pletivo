@@ -96,6 +96,32 @@ describe("pletivo dev, project files outside srcDir", () => {
     expect(await pageAfter("data/b.json", `{"name":"B"}`, "A,B")).toContain("<p>lib v2|site v2|A,B|</p>");
   });
 
+  test("an edit to a collection file in a watched directory is one update, not one per watcher", async () => {
+    const controller = new AbortController();
+    const response = await fetch(new URL("/__hmr_sse", server.url), { signal: controller.signal });
+    const reader = response.body!.getReader();
+    const messages: string[] = [];
+    const reading = (async () => {
+      const decoder = new TextDecoder();
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) return;
+          messages.push(...[...decoder.decode(value).matchAll(/^data: (.*)$/gm)].map((match) => match[1]!));
+        }
+      } catch {
+        // aborted
+      }
+    })();
+    // One rename, so each watcher sees one event; a `_tmp_` name is skipped by both.
+    fs.writeFileSync(path.join(root, "data/posts/p_tmp_.md"), "# P2\n");
+    fs.renameSync(path.join(root, "data/posts/p_tmp_.md"), path.join(root, "data/posts/p.md"));
+    await Bun.sleep(1_500);
+    controller.abort();
+    await reading;
+    expect(messages).toEqual(['{"type":"html"}']);
+  });
+
   test("a glob base created after dev started is watched once it appears", async () => {
     fs.mkdirSync(path.join(root, "later"));
     expect(await pageAfter("later/x.json", `{"name":"X"}`, "|X</p>")).toContain("<p>lib v2|site v2|A,B|X</p>");

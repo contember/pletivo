@@ -120,6 +120,8 @@ test("dev runs the middleware for endpoints, redirects, rewrites and the 404 pag
   // An endpoint that throws, and one that fails to load: Astro's dev server answers 500.
   await fs.writeFile(path.join(project, "src/pages/api/broken.json.ts"), 'export function GET() {\n  throw new Error("broken");\n}\n');
   await fs.writeFile(path.join(project, "src/pages/api/unloadable.json.ts"), 'throw new Error("unloadable");\nexport function GET() {}\n');
+  // A script route without its own extension is an endpoint by its exports, also when it fails to load.
+  await fs.writeFile(path.join(project, "src/pages/api/unloadable.ts"), 'throw new Error("unloadable");\nexport function GET() {}\n');
   const server = await startDevServer({ cwd: project, args: ["--no-restart"] });
   try {
     const answers = await fetchAll(server.url, [
@@ -129,6 +131,7 @@ test("dev runs the middleware for endpoints, redirects, rewrites and the 404 pag
       "/api/page.json",
       "/api/broken.json",
       "/api/unloadable.json",
+      "/api/unloadable",
       "/status-missing/",
       "/old",
       "/away",
@@ -139,11 +142,12 @@ test("dev runs the middleware for endpoints, redirects, rewrites and the 404 pag
       "/astro-missing/",
       "/next-target/",
       "/empty/",
+      "/caf%C3%A9/",
     ]);
     expect(answers["/api/data.json"]).toEqual({ status: 200, location: null, body: ASTRO_BUILD["api/data.json"]! });
     expect(answers["/feed.json"]).toEqual({ status: 200, location: null, body: ASTRO_BUILD["feed.json"]! });
     expect(answers["/api/moved.json"]).toMatchObject({ status: 302, location: "/target/" });
-    expect([answers["/api/broken.json"]?.status, answers["/api/unloadable.json"]?.status]).toEqual([500, 500]);
+    expect([answers["/api/broken.json"]?.status, answers["/api/unloadable.json"]?.status, answers["/api/unloadable"]?.status]).toEqual([500, 500, 500]);
     expect(answers["/old"]).toMatchObject({ status: 301, location: "/target?via=middleware" });
     expect(answers["/away"]).toMatchObject({ status: 301, location: "https://example.com/" });
     const page = (status: number, html: string) => ({ status, body: expect.stringContaining(html) });
@@ -157,6 +161,8 @@ test("dev runs the middleware for endpoints, redirects, rewrites and the 404 pag
       "/next-target/": page(200, target("/target/", "/next-target/", "/next-target/ as /next-target").slice(doctype.length)),
       "/api/page.json": page(200, target("/target/", "/api/page.json/", "/api/page.json as /api/page.json").slice(doctype.length)),
       "/status-missing/": page(404, "status=404</p>"),
+      // The route matches the decoded path, as Astro's dev server matches it.
+      "/caf%C3%A9/": page(200, ASTRO_BUILD["café/index.html"]!.slice(doctype.length)),
     });
     expect(answers["/empty/"]?.status).toBe(200);
   } finally {
@@ -236,13 +242,30 @@ test("dev reaches an i18n fallback through the 404 route and the middleware, as 
 
 test("dev redirects an i18n fallback after the middleware, keeping the path's slash and query", async () => {
   const project = await copyFixture(fallbackFixture, "tmp-astro-mw-fallback-dev-redirect-");
+  // A route an integration injects under the fallback locale answers itself, as in Astro.
+  await fs.writeFile(path.join(project, "feed.json.ts"), 'export function GET() {\n  return new Response("FEED");\n}\n');
+  const config = await fs.readFile(path.join(project, "astro.config.mjs"), "utf8");
+  await fs.writeFile(
+    path.join(project, "astro.config.mjs"),
+    config.replace(
+      "i18n: {",
+      'integrations: [{ name: "inject", hooks: { "astro:config:setup": ({ injectRoute }) => injectRoute({ pattern: "/it/feed.json", entrypoint: "./feed.json.ts" }) } }],\n  i18n: {',
+    ),
+  );
   const server = await startDevServer({ cwd: project, args: ["--no-restart"], env: { ...process.env, FALLBACK_TYPE: "redirect" } });
   try {
-    const answers = await fetchAll(server.url, ["/it/start/", "/it/start", "/it/start/?q=1"]);
+    const answers = await fetchAll(server.url, ["/it/start/", "/it/start", "/it/start/?q=1", "/it/nope/", "/it/nope?q=1", "/it/日本/", "/it/a%3Fb%25/", "/it/feed.json"]);
     expect(Object.fromEntries(Object.entries(answers).map(([key, { status, location }]) => [key, { status, location }]))).toEqual({
       "/it/start/": { status: 302, location: "/start/" },
       "/it/start": { status: 302, location: "/start" },
       "/it/start/?q=1": { status: 302, location: "/start/?q=1" },
+      // Astro's i18n middleware redirects the 404 route too, whether or not a page exists there.
+      "/it/nope/": { status: 302, location: "/nope/" },
+      "/it/nope?q=1": { status: 302, location: "/nope?q=1" },
+      // The location is encoded, as Astro builds it from the request's URL.
+      "/it/日本/": { status: 302, location: "/%E6%97%A5%E6%9C%AC/" },
+      "/it/a%3Fb%25/": { status: 302, location: "/a%3Fb%25/" },
+      "/it/feed.json": { status: 200, location: null },
     });
   } finally {
     await server.stop();

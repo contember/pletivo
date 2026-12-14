@@ -55,6 +55,7 @@ import { setUrlAssetMode } from "./url-asset";
 import { serveSourceCssAssetsInDev } from "./css-assets";
 import { setBase, withBase, stripBase } from "@pletivo/runtime/base";
 import {
+  resolveFallbackRedirect,
   resolveFallbackRoute,
   resolveDefaultLocaleRedirect,
 } from "@pletivo/core/i18n/fallback";
@@ -121,6 +122,52 @@ const ANSI_CYAN = "36";
 function colorize(text: string, code: string): string {
   if (!IS_TTY) return text;
   return `\x1b[${code}m${text}\x1b[0m`;
+}
+
+/** A path's segments, without its leading and trailing slashes. */
+function pathSegments(pathname: string): string[] {
+  return pathname.replace(/^\/+|\/+$/g, "").split("/");
+}
+
+/**
+ * An i18n fallback's redirect target, which ends in the decoded routing path's segments after the
+ * locale's, with those segments spelled as the request sent them: a Location keeps the request's
+ * escapes, as Astro's does. Taken from the end of the raw path, so the base needs no matching there;
+ * `decodeURI` keeps `%2F`, so both paths have as many segments.
+ */
+function fallbackLocation(redirectTo: string, routePath: string, url: URL): string {
+  const rest = pathSegments(routePath).slice(1);
+  if (rest.length === 0) return encodeURI(redirectTo);
+  const decodedRest = rest.join("/");
+  const rawRest = pathSegments(url.pathname).slice(-rest.length).join("/");
+  return encodeURI(redirectTo.slice(0, redirectTo.length - decodedRest.length)) + rawRest;
+}
+
+const scriptExportScanner = new Bun.Transpiler({ loader: "ts" });
+
+/**
+ * Whether a script route whose module failed to load is an endpoint, by the exports its source
+ * declares, as `resolveScriptRoute` decides it from the loaded module. A guess: a `GET` re-exported
+ * through `export *`, or a default export that is not a function, is not seen.
+ */
+async function isScriptEndpointSource(route: Route, file: string): Promise<boolean> {
+  if (route.isEndpoint || !/\.(ts|js)$/.test(route.file)) return route.isEndpoint;
+  try {
+    const { exports } = scriptExportScanner.scan(await Bun.file(file).text());
+    return exports.includes("GET") && !exports.includes("default");
+  } catch {
+    // Unreadable or not parseable: its exports are unknown, so it stays a page.
+    return false;
+  }
+}
+
+/** `decodeURI` of a request path, which keeps an encoded `/`; a malformed escape leaves it as sent. */
+function decodeRequestPath(pathname: string): string {
+  try {
+    return decodeURI(pathname);
+  } catch {
+    return pathname;
+  }
 }
 
 /**
@@ -564,6 +611,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
     const fullPath = path.join(pagesDir, route.file);
     // Known before the module loads, so an endpoint that fails to import still answers 500.
     let endpoint = route.isEndpoint;
+    let loaded = false;
 
     try {
       let mod: Record<string, unknown>;
@@ -576,6 +624,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       } else {
         mod = builtin.module;
       }
+      loaded = true;
       const isEndpoint = resolveScriptRoute(route, mod).isEndpoint;
       endpoint = isEndpoint;
       const projectMiddleware = rewrittenFrom?.withoutMiddleware
@@ -813,6 +862,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
         return { ok: true, html, response: astroResponse, cookies: astroCookies };
       }
     } catch (e) {
+      if (!loaded && builtin === undefined) endpoint = await isScriptEndpointSource(route, fullPath);
       if (endpoint) return { ok: true, raw: endpointErrorResponse(e, request, route.file) };
       console.error(`Error rendering ${route.file}:`, e);
       return { ok: false, error: e };
@@ -1193,7 +1243,8 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
     async fetch(req, server) {
       return runWithBunContentRuntime(async () => {
         const url = new URL(req.url);
-        const pathname = stripBase(url.pathname);
+        // Routes, public files and the base match the decoded path, as in Astro's dev server.
+        const pathname = stripBase(decodeRequestPath(url.pathname));
         const start = Date.now();
         const countsAsActivity =
           idleRecycler !== null && !isHmrTransportPath(pathname ?? url.pathname);
@@ -1432,51 +1483,6 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
         }
       }
 
-      // i18n fallback + default-locale redirect resolution. Kicks in
-      // only when the user configured `i18n` and the regular route
-      // match didn't produce a response. Matches Astro's behavior of
-      // serving fallback content or 302-ing to the default locale.
-      if (i18n) {
-        const astroBase =
-          (astroHost?.config.base as string | undefined) ?? config.base ?? "/";
-
-        const redirectTo = resolveDefaultLocaleRedirect(
-          routePath,
-          routes,
-          i18n,
-          astroBase,
-        );
-        if (redirectTo) {
-          return new Response(null, {
-            status: 302,
-            headers: { Location: redirectTo },
-          });
-        }
-
-        const fallback = resolveFallbackRoute(
-          routePath,
-          routes,
-          i18n,
-          astroBase,
-        );
-        if (fallback) {
-          // As Astro's dev server: the path renders the 404 route, through the middleware, and Astro's
-          // i18n middleware swaps the locale in the requested path, so its trailing slash stays.
-          const slash = fallback.sourcePathname !== "" && pathname.endsWith("/") ? "/" : "";
-          const target: FallbackTarget = {
-            mode: fallback.mode,
-            to: fallback.mode === "redirect"
-              ? `${fallback.redirectTo ?? "/"}${slash}${url.search}`
-              : `/${fallback.sourcePathname}${slash}${url.search}`,
-          };
-          const notFound = notFoundRoute(routes);
-          const response = notFound !== undefined
-            ? await resolveRoute(notFound, {}, routePath, req, fallback.targetLocale, undefined, undefined, target)
-            : await resolveRoute(DEFAULT_404_ROUTE, {}, routePath, req, fallback.targetLocale, undefined, defaultNotFoundModule(pathname), target);
-          if (response !== null) return response;
-        }
-      }
-
       // Injected routes from integrations (injectRoute during config:setup).
       // Match against the request pathname and call the endpoint's GET handler
       // or render its default component.
@@ -1503,6 +1509,46 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
             console.error(`Error rendering injected route "${injected.pattern}":`, e);
             return new Response(`Error: ${(e as Error).message}`, { status: 500 });
           }
+        }
+      }
+
+      // i18n fallback + default-locale redirect resolution. Kicks in
+      // only when the user configured `i18n` and the regular route
+      // match didn't produce a response. Matches Astro's behavior of
+      // serving fallback content or 302-ing to the default locale.
+      if (i18n) {
+        const astroBase =
+          (astroHost?.config.base as string | undefined) ?? config.base ?? "/";
+
+        const redirectTo = resolveDefaultLocaleRedirect(
+          routePath,
+          routes,
+          i18n,
+          astroBase,
+        );
+        if (redirectTo) {
+          return new Response(null, {
+            status: 302,
+            headers: { Location: redirectTo },
+          });
+        }
+
+        const fallback = resolveFallbackRoute(routePath, routes, i18n, astroBase) ?? resolveFallbackRedirect(routePath, i18n, astroBase);
+        if (fallback) {
+          // As Astro's dev server: the path renders the 404 route, through the middleware, and Astro's
+          // i18n middleware swaps the locale in the requested path, so its trailing slash stays.
+          const slash = fallback.sourcePathname !== "" && pathname.endsWith("/") ? "/" : "";
+          const target: FallbackTarget = {
+            mode: fallback.mode,
+            to: fallback.mode === "redirect"
+              ? `${fallbackLocation(fallback.redirectTo ?? "/", routePath, url)}${slash}${url.search}`
+              : `/${fallback.sourcePathname}${slash}${url.search}`,
+          };
+          const notFound = notFoundRoute(routes);
+          const response = notFound !== undefined
+            ? await resolveRoute(notFound, {}, routePath, req, fallback.targetLocale, undefined, undefined, target)
+            : await resolveRoute(DEFAULT_404_ROUTE, {}, routePath, req, fallback.targetLocale, undefined, defaultNotFoundModule(pathname), target);
+          if (response !== null) return response;
         }
       }
 
@@ -1583,8 +1629,11 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
 
   // Watch for file changes
   const srcDir = path.join(projectRoot, config.srcDir);
-  /** A project source changed: under srcDir, or outside it where a loaded module reaches. */
-  const onSourceChange = (absPath: string) =>
+  /**
+   * A project source changed: under srcDir, or outside it where a loaded module reaches or a
+   * collection's base lies (`content`).
+   */
+  const onSourceChange = (absPath: string, content = false) =>
     runWithBunContentRuntime(async () => {
       // Relative to srcDir: what the srcDir-only checks below match. Outside it, none does.
       const filename = path.relative(srcDir, absPath);
@@ -1614,7 +1663,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       const clients = sockets.size + sseClients.size + pollWaiters.size;
       console.log(`  ${path.relative(projectRoot, absPath)} changed → ${hmrType} update (${clients} clients)`);
 
-      if (filename.startsWith("content/") || /^content\.config\.(ts|mts|mjs|js)$/.test(filename)) {
+      if (content || filename.startsWith("content/") || /^content\.config\.(ts|mts|mjs|js)$/.test(filename)) {
         await initCollections(projectRoot, config.srcDir, collectionsOptionsFor(astroHost?.config));
       }
 
@@ -1652,8 +1701,8 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
   // Content that lives OUTSIDE `src/` — e.g. a project-root `content/` dir referenced by a
   // collection's `glob({ base })` — is invisible to the srcDir watcher above, so a CMS or
   // external write there never invalidates the collection cache and the preview keeps serving
-  // stale entries. Watch each such content root's top-level project dir; on a change, drop the
-  // collection cache (initCollections) and reload the page so getCollection re-reads from disk.
+  // stale entries. Watch each such content root's top-level project dir; a change there is a source
+  // change that also drops the collection cache (initCollections), so getCollection re-reads from disk.
   const watchedContentRoots = new Set<string>();
   for (const baseDir of getContentBaseDirs(projectRoot)) {
     const rel = path.relative(projectRoot, baseDir);
@@ -1662,20 +1711,12 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
     if (!top || top === "." || top === config.srcDir) continue; // srcDir is already watched
     const rootDir = path.join(projectRoot, top);
     if (watchedContentRoots.has(rootDir) || !fs.existsSync(rootDir)) continue;
-    watchedContentRoots.add(rootDir);
     try {
-      watch(rootDir, { recursive: true }, async (_event, filename) =>
-        runWithBunContentRuntime(async () => {
-          if (!filename || filename.includes("_tmp_")) return;
-          await initCollections(projectRoot, config.srcDir, collectionsOptionsFor(astroHost?.config)); // clears the collection cache
-          if (astroHost) {
-            const absPath = path.join(rootDir, filename);
-            astroHost.server.watcher.emit(fs.existsSync(absPath) ? "change" : "unlink", absPath);
-          }
-          await retrySetup(true);
-          broadcastHmr(JSON.stringify({ type: "html" }));
-        }),
-      );
+      watch(rootDir, { recursive: true }, (_event, filename) => {
+        if (!filename || filename.includes("_tmp_")) return;
+        return onSourceChange(path.join(rootDir, filename), true);
+      });
+      watchedContentRoots.add(rootDir);
       console.log(`  watching ${top}/ for content changes`);
     } catch {
       // dir vanished between existsSync and watch
@@ -1683,10 +1724,10 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
   }
 
   // Project files outside srcDir that the loaded modules reach, watched as pages load them. A
-  // collection root's watcher only reloads collections, so a module or glob there is still ours.
+  // collection root's watcher handles every source change under it, so it is covered.
   projectWatch = createProjectWatch({
     projectRoot,
-    covered: [srcDir, publicDir],
+    covered: [srcDir, publicDir, ...watchedContentRoots],
     ignored: [path.resolve(projectRoot, config.outDir)],
     onChange: (file) => void onSourceChange(file),
   });

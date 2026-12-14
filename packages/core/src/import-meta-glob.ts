@@ -185,15 +185,48 @@ export function importMetaGlobDeepBases(glob: Pick<ImportMetaGlob, "patterns">, 
  * skip them, so only a pattern segment that names one (`.hidden.ts`, `.*`) reaches it.
  */
 export function importMetaGlobNamesDotEntry(glob: Pick<ImportMetaGlob, "patterns">, importer: string): (name: string) => boolean {
-  const included = projectPatterns(glob, importer).filter(({ negated }) => !negated);
-  // A brace holding a `/` (`{.cfg/a,b}`) has no segments to split; listing every dot entry is
-  // a superset, which the match itself narrows down.
-  if (included.some(({ pattern }) => /\{[^}]*\/[^}]*\}/.test(pattern))) return () => true;
+  // A brace holding a `/` (`{.cfg/a,b}`) is expanded first, so its alternatives split into segments.
+  const included = projectPatterns(glob, importer)
+    .filter(({ negated }) => !negated)
+    .flatMap(({ pattern }) => expandBraceAlternatives(pattern));
+  // One that does not expand (`{a/b}`) has no segments to split; listing every dot entry is a
+  // superset, which the match itself narrows down.
+  if (included.some((pattern) => /\{[^}]*\/[^}]*\}/.test(pattern))) return () => true;
   const segments = included
-    .flatMap(({ pattern }) => pattern.split("/"))
-    .filter((segment) => segment !== "**")
+    .flatMap((pattern) => pattern.split("/"))
+    .filter((segment) => segment !== "" && segment !== "**")
     .map((segment) => picomatch(segment, MATCH_OPTIONS));
   return (name) => segments.some((match) => match(name));
+}
+
+/**
+ * `pattern` with each brace that holds a comma expanded into its alternatives, nested ones too. A
+ * pattern with a bracket class (`[,.]`) is left whole: a comma there does not split alternatives.
+ */
+function expandBraceAlternatives(pattern: string): string[] {
+  if (pattern.includes("[")) return [pattern];
+  let depth = 0;
+  let open = -1;
+  let commas: number[] = [];
+  for (let i = 0; i < pattern.length; i++) {
+    const char = pattern[i];
+    if (char === "\\") {
+      i++;
+    } else if (char === "{") {
+      if (depth++ === 0) {
+        open = i;
+        commas = [];
+      }
+    } else if (char === "," && depth === 1) {
+      commas.push(i);
+    } else if (char === "}" && depth > 0 && --depth === 0 && commas.length > 0) {
+      const bounds = [open, ...commas, i];
+      const head = pattern.slice(0, open);
+      const tail = pattern.slice(i + 1);
+      return bounds.slice(1).flatMap((end, k) => expandBraceAlternatives(head + pattern.slice(bounds[k]! + 1, end) + tail));
+    }
+  }
+  return [pattern];
 }
 
 /**
