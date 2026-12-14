@@ -139,6 +139,7 @@ test("dev runs the middleware for endpoints, redirects, rewrites and the 404 pag
       "/astro-missing/",
       "/next-target/",
       "/empty/",
+      "/caf%C3%A9/",
     ]);
     expect(answers["/api/data.json"]).toEqual({ status: 200, location: null, body: ASTRO_BUILD["api/data.json"]! });
     expect(answers["/feed.json"]).toEqual({ status: 200, location: null, body: ASTRO_BUILD["feed.json"]! });
@@ -157,6 +158,8 @@ test("dev runs the middleware for endpoints, redirects, rewrites and the 404 pag
       "/next-target/": page(200, target("/target/", "/next-target/", "/next-target/ as /next-target").slice(doctype.length)),
       "/api/page.json": page(200, target("/target/", "/api/page.json/", "/api/page.json as /api/page.json").slice(doctype.length)),
       "/status-missing/": page(404, "status=404</p>"),
+      // The route matches the decoded path, as Astro's dev server matches it.
+      "/caf%C3%A9/": page(200, ASTRO_BUILD["café/index.html"]!.slice(doctype.length)),
     });
     expect(answers["/empty/"]?.status).toBe(200);
   } finally {

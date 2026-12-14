@@ -123,6 +123,15 @@ function colorize(text: string, code: string): string {
   return `\x1b[${code}m${text}\x1b[0m`;
 }
 
+/** `decodeURI` of a request path, which keeps an encoded `/`; a malformed escape leaves it as sent. */
+function decodeRequestPath(pathname: string): string {
+  try {
+    return decodeURI(pathname);
+  } catch {
+    return pathname;
+  }
+}
+
 /**
  * Did this request originate from another page on this server (a script,
  * image, fetch(), etc. fired by an already-loaded document)? Modern
@@ -1193,7 +1202,8 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
     async fetch(req, server) {
       return runWithBunContentRuntime(async () => {
         const url = new URL(req.url);
-        const pathname = stripBase(url.pathname);
+        // Routes, public files and the base match the decoded path, as in Astro's dev server.
+        const pathname = stripBase(decodeRequestPath(url.pathname));
         const start = Date.now();
         const countsAsActivity =
           idleRecycler !== null && !isHmrTransportPath(pathname ?? url.pathname);
