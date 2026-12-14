@@ -254,7 +254,7 @@ test("dev redirects an i18n fallback after the middleware, keeping the path's sl
   );
   const server = await startDevServer({ cwd: project, args: ["--no-restart"], env: { ...process.env, FALLBACK_TYPE: "redirect" } });
   try {
-    const answers = await fetchAll(server.url, ["/it/start/", "/it/start", "/it/start/?q=1", "/it/nope/", "/it/nope?q=1", "/it/日本/", "/it/feed.json"]);
+    const answers = await fetchAll(server.url, ["/it/start/", "/it/start", "/it/start/?q=1", "/it/nope/", "/it/nope?q=1", "/it/日本/", "/it/a%3Fb%25/", "/it/feed.json"]);
     expect(Object.fromEntries(Object.entries(answers).map(([key, { status, location }]) => [key, { status, location }]))).toEqual({
       "/it/start/": { status: 302, location: "/start/" },
       "/it/start": { status: 302, location: "/start" },
@@ -264,6 +264,7 @@ test("dev redirects an i18n fallback after the middleware, keeping the path's sl
       "/it/nope?q=1": { status: 302, location: "/nope?q=1" },
       // The location is encoded, as Astro builds it from the request's URL.
       "/it/日本/": { status: 302, location: "/%E6%97%A5%E6%9C%AC/" },
+      "/it/a%3Fb%25/": { status: 302, location: "/a%3Fb%25/" },
       "/it/feed.json": { status: 200, location: null },
     });
   } finally {

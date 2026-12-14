@@ -124,6 +124,21 @@ function colorize(text: string, code: string): string {
   return `\x1b[${code}m${text}\x1b[0m`;
 }
 
+/** A path's segments after its first (the locale's), joined. */
+function afterFirstSegment(pathname: string): string {
+  return pathname.replace(/^\/+|\/+$/g, "").split("/").slice(1).join("/");
+}
+
+/**
+ * An i18n fallback's redirect target, which ends in the decoded routing path's tail, with that tail
+ * spelled as the request sent it: a Location keeps the request's escapes, as Astro's does.
+ */
+function fallbackLocation(redirectTo: string, routePath: string, url: URL): string {
+  const decodedRest = afterFirstSegment(routePath);
+  const rawRest = afterFirstSegment(stripBase(url.pathname) ?? url.pathname);
+  return encodeURI(redirectTo.slice(0, redirectTo.length - decodedRest.length)) + rawRest;
+}
+
 const scriptExportScanner = new Bun.Transpiler({ loader: "ts" });
 
 /**
@@ -1521,9 +1536,8 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
           const slash = fallback.sourcePathname !== "" && pathname.endsWith("/") ? "/" : "";
           const target: FallbackTarget = {
             mode: fallback.mode,
-            // The path was decoded for routing; a Location header carries it encoded, as Astro's does.
             to: fallback.mode === "redirect"
-              ? `${encodeURI(`${fallback.redirectTo ?? "/"}${slash}`)}${url.search}`
+              ? `${fallbackLocation(fallback.redirectTo ?? "/", routePath, url)}${slash}${url.search}`
               : `/${fallback.sourcePathname}${slash}${url.search}`,
           };
           const notFound = notFoundRoute(routes);
