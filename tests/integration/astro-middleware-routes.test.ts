@@ -242,9 +242,19 @@ test("dev reaches an i18n fallback through the 404 route and the middleware, as 
 
 test("dev redirects an i18n fallback after the middleware, keeping the path's slash and query", async () => {
   const project = await copyFixture(fallbackFixture, "tmp-astro-mw-fallback-dev-redirect-");
+  // A route an integration injects under the fallback locale answers itself, as in Astro.
+  await fs.writeFile(path.join(project, "feed.json.ts"), 'export function GET() {\n  return new Response("FEED");\n}\n');
+  const config = await fs.readFile(path.join(project, "astro.config.mjs"), "utf8");
+  await fs.writeFile(
+    path.join(project, "astro.config.mjs"),
+    config.replace(
+      "i18n: {",
+      'integrations: [{ name: "inject", hooks: { "astro:config:setup": ({ injectRoute }) => injectRoute({ pattern: "/it/feed.json", entrypoint: "./feed.json.ts" }) } }],\n  i18n: {',
+    ),
+  );
   const server = await startDevServer({ cwd: project, args: ["--no-restart"], env: { ...process.env, FALLBACK_TYPE: "redirect" } });
   try {
-    const answers = await fetchAll(server.url, ["/it/start/", "/it/start", "/it/start/?q=1", "/it/nope/", "/it/nope?q=1"]);
+    const answers = await fetchAll(server.url, ["/it/start/", "/it/start", "/it/start/?q=1", "/it/nope/", "/it/nope?q=1", "/it/日本/", "/it/feed.json"]);
     expect(Object.fromEntries(Object.entries(answers).map(([key, { status, location }]) => [key, { status, location }]))).toEqual({
       "/it/start/": { status: 302, location: "/start/" },
       "/it/start": { status: 302, location: "/start" },
@@ -252,6 +262,9 @@ test("dev redirects an i18n fallback after the middleware, keeping the path's sl
       // Astro's i18n middleware redirects the 404 route too, whether or not a page exists there.
       "/it/nope/": { status: 302, location: "/nope/" },
       "/it/nope?q=1": { status: 302, location: "/nope?q=1" },
+      // The location is encoded, as Astro builds it from the request's URL.
+      "/it/日本/": { status: 302, location: "/%E6%97%A5%E6%9C%AC/" },
+      "/it/feed.json": { status: 200, location: null },
     });
   } finally {
     await server.stop();

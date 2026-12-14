@@ -163,6 +163,9 @@ describe("import.meta.glob, compiled", () => {
     expect(names(["/{.storybook/preview,src/x}.ts"])).toEqual([".storybook"]);
     expect(names(["./{sub/{.x,lib},a}/*.ts"])).toEqual([".x"]);
     expect(names(["./{a/b,.*}/*.ts"])).toEqual([".storybook", ".git", ".cache", ".x", ".hidden.ts"]);
+    // A comma in a bracket class splits no alternatives, so such a pattern enters every dot entry.
+    expect(names(["./{x/[,.]x,y}/*.ts"])).toContain(".x");
+    expect(names(["./{x,y/}/*.ts"])).toEqual([]);
   });
 
   test("legacy as: raw and url give the default export, import: * the whole module", () => {

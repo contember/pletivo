@@ -194,13 +194,17 @@ export function importMetaGlobNamesDotEntry(glob: Pick<ImportMetaGlob, "patterns
   if (included.some((pattern) => /\{[^}]*\/[^}]*\}/.test(pattern))) return () => true;
   const segments = included
     .flatMap((pattern) => pattern.split("/"))
-    .filter((segment) => segment !== "**")
+    .filter((segment) => segment !== "" && segment !== "**")
     .map((segment) => picomatch(segment, MATCH_OPTIONS));
   return (name) => segments.some((match) => match(name));
 }
 
-/** `pattern` with each brace that holds a comma expanded into its alternatives, nested ones too. */
+/**
+ * `pattern` with each brace that holds a comma expanded into its alternatives, nested ones too. A
+ * pattern with a bracket class (`[,.]`) is left whole: a comma there does not split alternatives.
+ */
 function expandBraceAlternatives(pattern: string): string[] {
+  if (pattern.includes("[")) return [pattern];
   let depth = 0;
   let open = -1;
   let commas: number[] = [];

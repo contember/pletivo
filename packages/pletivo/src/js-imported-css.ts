@@ -504,7 +504,7 @@ export async function recordBuildCssOutputs(
 ): Promise<void> {
   const css: string[] = [];
   // Bun lists the outputs of several entrypoints in no stable order; each CSS output is named after
-  // its entry, so path order is the entries' order, the same in every build and as dev keys them.
+  // its entry, so path order is the order of the entries' names (a hoisted script's hash), as dev keys them.
   const cssOutputs = outputs.filter(isCssOutput).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   for (const output of cssOutputs) {
     css.push(stripCssAssetPlaceholders(await output.text()));

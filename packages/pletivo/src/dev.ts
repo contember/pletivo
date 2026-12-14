@@ -128,7 +128,8 @@ const scriptExportScanner = new Bun.Transpiler({ loader: "ts" });
 
 /**
  * Whether a script route whose module failed to load is an endpoint, by the exports its source
- * declares, as `resolveScriptRoute` decides it from the loaded module.
+ * declares, as `resolveScriptRoute` decides it from the loaded module. A guess: a `GET` re-exported
+ * through `export *`, or a default export that is not a function, is not seen.
  */
 async function isScriptEndpointSource(route: Route, file: string): Promise<boolean> {
   if (route.isEndpoint || !/\.(ts|js)$/.test(route.file)) return route.isEndpoint;
@@ -1463,6 +1464,35 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
         }
       }
 
+      // Injected routes from integrations (injectRoute during config:setup).
+      // Match against the request pathname and call the endpoint's GET handler
+      // or render its default component.
+      if (astroHost && astroHost.injectedRoutes.length > 0) {
+        const cleanPathname = pathname === "/" ? "/" : pathname.replace(/\/$/, "");
+        for (const injected of astroHost.injectedRoutes) {
+          const injectedPath = injected.pattern.startsWith("/") ? injected.pattern : "/" + injected.pattern;
+          if (cleanPathname !== injectedPath) continue;
+          try {
+            const entrypoint = resolveInjectedEntrypoint(injected.entrypoint, projectRoot);
+            await assertPageLayoutSupported(entrypoint, projectRoot);
+            const importPath = entrypoint + `?v=${getDevVersion()}`;
+            const mod = await import(importPath);
+            if (typeof mod.GET === "function") {
+              // Through the middleware, as Astro runs it for an injected endpoint too.
+              const route = injectedRoute(injected.entrypoint, injectedPath, true);
+              const response = await resolveRoute(route, {}, cleanPathname, req, undefined, undefined, { module: mod, page: true });
+              if (response !== null) return response;
+            } else if (typeof mod.default === "function") {
+              const response = await resolveRoute(injectedRoute(injected.entrypoint, injectedPath, false), {}, cleanPathname, req);
+              if (response !== null) return response;
+            }
+          } catch (e) {
+            console.error(`Error rendering injected route "${injected.pattern}":`, e);
+            return new Response(`Error: ${(e as Error).message}`, { status: 500 });
+          }
+        }
+      }
+
       // i18n fallback + default-locale redirect resolution. Kicks in
       // only when the user configured `i18n` and the regular route
       // match didn't produce a response. Matches Astro's behavior of
@@ -1491,8 +1521,9 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
           const slash = fallback.sourcePathname !== "" && pathname.endsWith("/") ? "/" : "";
           const target: FallbackTarget = {
             mode: fallback.mode,
+            // The path was decoded for routing; a Location header carries it encoded, as Astro's does.
             to: fallback.mode === "redirect"
-              ? `${fallback.redirectTo ?? "/"}${slash}${url.search}`
+              ? `${encodeURI(`${fallback.redirectTo ?? "/"}${slash}`)}${url.search}`
               : `/${fallback.sourcePathname}${slash}${url.search}`,
           };
           const notFound = notFoundRoute(routes);
@@ -1500,35 +1531,6 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
             ? await resolveRoute(notFound, {}, routePath, req, fallback.targetLocale, undefined, undefined, target)
             : await resolveRoute(DEFAULT_404_ROUTE, {}, routePath, req, fallback.targetLocale, undefined, defaultNotFoundModule(pathname), target);
           if (response !== null) return response;
-        }
-      }
-
-      // Injected routes from integrations (injectRoute during config:setup).
-      // Match against the request pathname and call the endpoint's GET handler
-      // or render its default component.
-      if (astroHost && astroHost.injectedRoutes.length > 0) {
-        const cleanPathname = pathname === "/" ? "/" : pathname.replace(/\/$/, "");
-        for (const injected of astroHost.injectedRoutes) {
-          const injectedPath = injected.pattern.startsWith("/") ? injected.pattern : "/" + injected.pattern;
-          if (cleanPathname !== injectedPath) continue;
-          try {
-            const entrypoint = resolveInjectedEntrypoint(injected.entrypoint, projectRoot);
-            await assertPageLayoutSupported(entrypoint, projectRoot);
-            const importPath = entrypoint + `?v=${getDevVersion()}`;
-            const mod = await import(importPath);
-            if (typeof mod.GET === "function") {
-              // Through the middleware, as Astro runs it for an injected endpoint too.
-              const route = injectedRoute(injected.entrypoint, injectedPath, true);
-              const response = await resolveRoute(route, {}, cleanPathname, req, undefined, undefined, { module: mod, page: true });
-              if (response !== null) return response;
-            } else if (typeof mod.default === "function") {
-              const response = await resolveRoute(injectedRoute(injected.entrypoint, injectedPath, false), {}, cleanPathname, req);
-              if (response !== null) return response;
-            }
-          } catch (e) {
-            console.error(`Error rendering injected route "${injected.pattern}":`, e);
-            return new Response(`Error: ${(e as Error).message}`, { status: 500 });
-          }
         }
       }
 
