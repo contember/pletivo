@@ -124,6 +124,23 @@ function colorize(text: string, code: string): string {
   return `\x1b[${code}m${text}\x1b[0m`;
 }
 
+const scriptExportScanner = new Bun.Transpiler({ loader: "ts" });
+
+/**
+ * Whether a script route whose module failed to load is an endpoint, by the exports its source
+ * declares, as `resolveScriptRoute` decides it from the loaded module.
+ */
+async function isScriptEndpointSource(route: Route, file: string): Promise<boolean> {
+  if (route.isEndpoint || !/\.(ts|js)$/.test(route.file)) return route.isEndpoint;
+  try {
+    const { exports } = scriptExportScanner.scan(await Bun.file(file).text());
+    return exports.includes("GET") && !exports.includes("default");
+  } catch {
+    // Unreadable or not parseable: its exports are unknown, so it stays a page.
+    return false;
+  }
+}
+
 /** `decodeURI` of a request path, which keeps an encoded `/`; a malformed escape leaves it as sent. */
 function decodeRequestPath(pathname: string): string {
   try {
@@ -574,6 +591,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
     const fullPath = path.join(pagesDir, route.file);
     // Known before the module loads, so an endpoint that fails to import still answers 500.
     let endpoint = route.isEndpoint;
+    let loaded = false;
 
     try {
       let mod: Record<string, unknown>;
@@ -586,6 +604,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       } else {
         mod = builtin.module;
       }
+      loaded = true;
       const isEndpoint = resolveScriptRoute(route, mod).isEndpoint;
       endpoint = isEndpoint;
       const projectMiddleware = rewrittenFrom?.withoutMiddleware
@@ -823,6 +842,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
         return { ok: true, html, response: astroResponse, cookies: astroCookies };
       }
     } catch (e) {
+      if (!loaded && builtin === undefined) endpoint = await isScriptEndpointSource(route, fullPath);
       if (endpoint) return { ok: true, raw: endpointErrorResponse(e, request, route.file) };
       console.error(`Error rendering ${route.file}:`, e);
       return { ok: false, error: e };

@@ -120,6 +120,8 @@ test("dev runs the middleware for endpoints, redirects, rewrites and the 404 pag
   // An endpoint that throws, and one that fails to load: Astro's dev server answers 500.
   await fs.writeFile(path.join(project, "src/pages/api/broken.json.ts"), 'export function GET() {\n  throw new Error("broken");\n}\n');
   await fs.writeFile(path.join(project, "src/pages/api/unloadable.json.ts"), 'throw new Error("unloadable");\nexport function GET() {}\n');
+  // A script route without its own extension is an endpoint by its exports, also when it fails to load.
+  await fs.writeFile(path.join(project, "src/pages/api/unloadable.ts"), 'throw new Error("unloadable");\nexport function GET() {}\n');
   const server = await startDevServer({ cwd: project, args: ["--no-restart"] });
   try {
     const answers = await fetchAll(server.url, [
@@ -129,6 +131,7 @@ test("dev runs the middleware for endpoints, redirects, rewrites and the 404 pag
       "/api/page.json",
       "/api/broken.json",
       "/api/unloadable.json",
+      "/api/unloadable",
       "/status-missing/",
       "/old",
       "/away",
@@ -144,7 +147,7 @@ test("dev runs the middleware for endpoints, redirects, rewrites and the 404 pag
     expect(answers["/api/data.json"]).toEqual({ status: 200, location: null, body: ASTRO_BUILD["api/data.json"]! });
     expect(answers["/feed.json"]).toEqual({ status: 200, location: null, body: ASTRO_BUILD["feed.json"]! });
     expect(answers["/api/moved.json"]).toMatchObject({ status: 302, location: "/target/" });
-    expect([answers["/api/broken.json"]?.status, answers["/api/unloadable.json"]?.status]).toEqual([500, 500]);
+    expect([answers["/api/broken.json"]?.status, answers["/api/unloadable.json"]?.status, answers["/api/unloadable"]?.status]).toEqual([500, 500, 500]);
     expect(answers["/old"]).toMatchObject({ status: 301, location: "/target?via=middleware" });
     expect(answers["/away"]).toMatchObject({ status: 301, location: "https://example.com/" });
     const page = (status: number, html: string) => ({ status, body: expect.stringContaining(html) });
