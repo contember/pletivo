@@ -37,6 +37,7 @@ export {
   getImage,
   imageConfig,
   imageContentType,
+  inferRemoteSize,
   makeImageMetadata,
   setImageService,
   type GetImageResult,

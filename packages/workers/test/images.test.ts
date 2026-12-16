@@ -316,6 +316,30 @@ import Logo from "../assets/logo.svg";
     await expect(rendering).rejects.toThrow("SVG file does not contain an <svg> element");
   });
 
+  test("inferRemoteSize reads a remote image's size, as on the Bun host", async () => {
+    const server = Bun.serve({ port: 0, fetch: () => new Response(PNG_4x4) });
+    try {
+      const url = new URL("/remote.png", server.url).href;
+      const html = await render(
+        new Map([
+          [
+            "src/pages/index.astro",
+            `---
+import { inferRemoteSize } from "astro:assets";
+const size = await inferRemoteSize(${JSON.stringify(url)});
+---
+<img src="${url}" width={size.width} height={size.height} data-format={size.format} />
+`,
+          ],
+        ]),
+        new Map(),
+      );
+      expect(html).toContain(`<img src="${url}" width="4" height="4" data-format="png">`);
+    } finally {
+      server.stop(true);
+    }
+  });
+
   test("a project that never names astro:assets carries none of it", async () => {
     const html = await render(new Map([["src/pages/index.astro", "<p>hi</p>\n"]]), new Map());
     expect(html).toContain("<p>hi</p>");

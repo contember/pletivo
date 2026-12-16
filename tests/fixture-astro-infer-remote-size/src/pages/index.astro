@@ -1,0 +1,8 @@
+---
+import { inferRemoteSize } from "astro:assets";
+
+// The test serves the image and passes its URL in.
+const url = process.env.PLETIVO_TEST_REMOTE_IMAGE ?? "";
+const { width, height, format } = await inferRemoteSize(url);
+---
+<img src={url} width={width} height={height} data-format={format} alt="" />

@@ -704,12 +704,12 @@ export async function registerAstroPlugin(): Promise<void> {
 
       // `astro:assets` — image optimization pipeline. Provides
       // `getImage()` and `imageConfig` that Astro's `<Image>` and
-      // `<Picture>` components import, plus re-exports the components
-      // themselves for convenience.
+      // `<Picture>` components import, `inferRemoteSize()`, plus
+      // re-exports the components themselves for convenience.
       mod("astro:assets", () => ({
         loader: "ts",
         contents: `
-          export { getImage, imageConfig } from ${JSON.stringify(imagePath)};
+          export { getImage, imageConfig, inferRemoteSize } from ${JSON.stringify(imagePath)};
           export { default as Image } from "astro/components/Image.astro";
           export { default as Picture } from "astro/components/Picture.astro";
           export type LocalImageProps = Record<string, unknown>;
