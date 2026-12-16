@@ -27,7 +27,7 @@ export const ASSETS_DIR = "node_modules/.pletivo/astro-assets";
  * the statements a module opens with.
  */
 const INDEX = `import { setImageMode, setImageService } from "${IMAGE_RUNTIME_SPECIFIER}";
-export { getImage, imageConfig } from "${IMAGE_RUNTIME_SPECIFIER}";
+export { getImage, imageConfig, inferRemoteSize } from "${IMAGE_RUNTIME_SPECIFIER}";
 export { default as Image } from "./Image.astro";
 export { default as Picture } from "./Picture.astro";
 

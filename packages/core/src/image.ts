@@ -338,6 +338,43 @@ function svgDimensions(text: string): { width: number; height: number } {
   return { width: boxWidth, height: boxHeight };
 }
 
+// ── inferRemoteSize() ──────────────────────────────────────────────────
+
+/**
+ * `astro:assets`' `inferRemoteSize`: the size of a remote image, read from as few of
+ * its bytes as the header needs (astro/src/assets/utils/remoteProbe.ts).
+ */
+export async function inferRemoteSize(url: string): Promise<ImageDimensions> {
+  const response = await fetch(url);
+  if (!response.body || !response.ok) {
+    throw new Error(`Failed to get the dimensions for ${url}.`);
+  }
+
+  const reader = response.body.getReader();
+  let received = new Uint8Array();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const joined = new Uint8Array(received.length + value.length);
+    joined.set(received, 0);
+    joined.set(value, received.length);
+    received = joined;
+
+    let dimensions: ImageDimensions | undefined;
+    try {
+      dimensions = readImageDimensions(received, url);
+    } catch {
+      // Too few bytes yet to recognise the format.
+    }
+    // A reader that recognised the format but found no size has not seen the header yet.
+    if (dimensions?.width && dimensions.height) {
+      await reader.cancel();
+      return dimensions;
+    }
+  }
+  throw new Error(`Could not process image metadata for \`${url}\`.`);
+}
+
 // ── getImage() ─────────────────────────────────────────────────────────
 
 function computeHash(...parts: (string | number | undefined)[]): string {
