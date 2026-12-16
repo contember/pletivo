@@ -157,11 +157,13 @@ async function render(
   files: Map<string, string>,
   assets: ProjectAssets,
   pathname = "/",
+  outbound?: Parameters<typeof renderPage>[0]["outbound"],
 ): Promise<string> {
   const page = await renderPage({
     files,
     assets: createProjectAssetsView(assets),
     pathname,
+    outbound,
     loader,
     compiler,
     content: contentAccess(),
@@ -316,7 +318,8 @@ import Logo from "../assets/logo.svg";
     await expect(rendering).rejects.toThrow("SVG file does not contain an <svg> element");
   });
 
-  test("inferRemoteSize reads a remote image's size, as on the Bun host", async () => {
+  // Only where the isolate may reach the network: by default it reaches nothing (`outbound.ts`).
+  test("inferRemoteSize reads a remote image's size when the isolate has outbound access", async () => {
     const server = Bun.serve({ port: 0, fetch: () => new Response(PNG_4x4) });
     try {
       const url = new URL("/remote.png", server.url).href;
@@ -333,6 +336,8 @@ const size = await inferRemoteSize(${JSON.stringify(url)});
           ],
         ]),
         new Map(),
+        "/",
+        { kind: "inherit" },
       );
       expect(html).toContain(`<img src="${url}" width="4" height="4" data-format="png">`);
     } finally {
