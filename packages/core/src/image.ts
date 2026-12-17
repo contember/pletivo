@@ -217,24 +217,29 @@ export function readImageDimensions(
     };
   }
 
-  // JPEG: scan markers for SOF0 (0xC0) or SOF2 (0xC2)
+  // JPEG: scan markers for SOF0, SOF1 or SOF2, as image-size does
   if (bytes.length > 2 && bytes[0] === 0xff && bytes[1] === 0xd8) {
     let offset = 2;
+    let orientation = 0;
     while (offset < bytes.length - 9) {
       if (bytes[offset] !== 0xff) break;
       const marker = bytes[offset + 1];
-      // SOF0 or SOF2 — frame header with dimensions
-      if (marker === 0xc0 || marker === 0xc2) {
-        return {
-          height: view.getUint16(offset + 5),
-          width: view.getUint16(offset + 7),
-          format: "jpeg",
-        };
+      // SOF0, SOF1 or SOF2 — frame header with dimensions
+      if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+        const height = view.getUint16(offset + 5);
+        const width = view.getUint16(offset + 7);
+        // As Astro's imageMetadata: an EXIF orientation of 5-8 turns the image a quarter.
+        return orientation >= 5
+          ? { width: height, height: width, format: "jpeg" }
+          : { width, height, format: "jpeg" };
       }
       // Skip segment
       if (marker === 0xd9) break; // EOI
       if (marker === 0xda) break; // SOS — no more metadata
       const segLen = view.getUint16(offset + 2);
+      if (marker === 0xe1 && offset + 2 + segLen <= bytes.length) {
+        orientation = exifOrientation(view, offset + 4, offset + 2 + segLen) ?? orientation;
+      }
       offset += 2 + segLen;
     }
     // Fallback: JPEG without findable SOF
@@ -280,6 +285,12 @@ export function readImageDimensions(
     return { width: 0, height: 0, format: "webp" };
   }
 
+  // HEIF/AVIF: an ISO BMFF file whose `ftyp` names one of image-size's HEIF brands.
+  if (bytes.length > 12 && ascii(bytes, 4, 8) === "ftyp") {
+    const format = heifFormat(bytes);
+    if (format !== undefined) return { ...heifDimensions(bytes, view), format };
+  }
+
   // SVG: an `<svg` within the first kilobyte, where image-size looks for one.
   const head = new TextDecoder().decode(
     bytes.slice(0, Math.min(1000, bytes.length)),
@@ -289,6 +300,89 @@ export function readImageDimensions(
   }
 
   throw new Error(`Unsupported image format: ${label}`);
+}
+
+function ascii(bytes: Uint8Array, start: number, end: number): string {
+  return String.fromCharCode(...bytes.subarray(start, end));
+}
+
+/**
+ * The EXIF orientation tag (0x0112) of IFD0 in a JPEG APP1 segment whose data spans
+ * [start, end), or undefined. Every read is bounds-checked: a corrupt block is ignored.
+ */
+function exifOrientation(view: DataView, start: number, end: number): number | undefined {
+  // "Exif\0\0", then a TIFF header: byte order, 42, the IFD0 offset.
+  if (end - start < 14 || view.getUint32(start) !== 0x45786966 || view.getUint16(start + 4) !== 0) return undefined;
+  const tiff = start + 6;
+  const order = view.getUint16(tiff);
+  if (order !== 0x4949 && order !== 0x4d4d) return undefined;
+  const little = order === 0x4949;
+  const ifd = tiff + view.getUint32(tiff + 4, little);
+  if (ifd + 2 > end) return undefined;
+  const count = view.getUint16(ifd, little);
+  for (let i = 0; i < count; i++) {
+    const entry = ifd + 2 + i * 12;
+    if (entry + 12 > end) return undefined;
+    if (view.getUint16(entry, little) !== 0x0112) continue;
+    // A SHORT with one value, as image-size reads it; anything else is not a usable orientation.
+    if (view.getUint16(entry + 2, little) !== 3 || view.getUint32(entry + 4, little) !== 1) return undefined;
+    return view.getUint16(entry + 8, little);
+  }
+  return undefined;
+}
+
+// image-size's HEIF reader, which Astro vendors (astro/src/assets/utils/vendor/image-size/types/heif.ts).
+const HEIF_BRANDS: Record<string, string> = {
+  avif: "avif",
+  avis: "avif",
+  mif1: "heif",
+  msf1: "heif",
+  heic: "heic",
+  heix: "heic",
+  hevc: "heic",
+  hevx: "heic",
+};
+
+interface IsoBox {
+  offset: number;
+  size: number;
+}
+
+/** The first box named `name` from `offset` on, among siblings; undefined once one runs past the bytes. */
+function findIsoBox(bytes: Uint8Array, view: DataView, name: string, offset: number): IsoBox | undefined {
+  while (offset + 8 <= bytes.length) {
+    const size = view.getUint32(offset);
+    if (bytes.length - offset < size) return undefined;
+    if (ascii(bytes, offset + 4, offset + 8) === name) return { offset, size };
+    offset += size > 0 ? size : 8;
+  }
+  return undefined;
+}
+
+/** The format a HEIF `ftyp` names: AVIF over HEIC over HEIF among its brands, as image-size picks. */
+function heifFormat(bytes: Uint8Array): string | undefined {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const size = view.getUint32(0);
+  if (size < 12 || size > bytes.length || !(ascii(bytes, 8, 12) in HEIF_BRANDS)) return undefined;
+  const brands = new Set<string>();
+  for (let at = 8; at + 4 <= size; at += 4) brands.add(HEIF_BRANDS[ascii(bytes, at, at + 4)] ?? "");
+  if (brands.has("avif")) return "avif";
+  if (brands.has("heic")) return "heic";
+  return "heif";
+}
+
+/**
+ * The first `ispe` (image spatial extents) in meta/iprp/ipco. image-size also subtracts a `clap`'s
+ * width denominator, which is not a crop; pletivo reports the uncropped size instead.
+ */
+function heifDimensions(bytes: Uint8Array, view: DataView): { width: number; height: number } {
+  const meta = findIsoBox(bytes, view, "meta", 0);
+  const iprp = meta && findIsoBox(bytes, view, "iprp", meta.offset + 12);
+  const ipco = iprp && findIsoBox(bytes, view, "ipco", iprp.offset + 8);
+  const ispe = ipco && findIsoBox(bytes, view, "ispe", ipco.offset + 8);
+  // Too few bytes yet, or no size: 0 lets inferRemoteSize read on.
+  if (!ipco || !ispe || ispe.offset + 20 > ipco.offset + ipco.size) return { width: 0, height: 0 };
+  return { width: view.getUint32(ispe.offset + 12), height: view.getUint32(ispe.offset + 16) };
 }
 
 // The SVG reader of image-size, which Astro vendors (astro/src/assets/utils/vendor/image-size/types/svg.ts).
