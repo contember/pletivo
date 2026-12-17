@@ -513,8 +513,8 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       const response = await resolveRoute(notFound, {}, routePath, targetRequest, context.localeOverride, context);
       if (response !== null) return response;
     }
-    const targetPath = decodeRequestPath(targetUrl.pathname);
-    const defaultPage = defaultNotFoundPage(stripBase(targetPath) ?? targetPath);
+    // Encoded, as dev's own 404 for a direct request and Astro's show it.
+    const defaultPage = defaultNotFoundPage(stripBase(targetUrl.pathname) ?? targetUrl.pathname);
     return (
       (await resolveRoute(DEFAULT_404_ROUTE, {}, routePath, targetRequest, context.localeOverride, context, { module: { default: defaultPage }, page: true })) ??
       defaultPage()
