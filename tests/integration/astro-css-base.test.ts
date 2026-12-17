@@ -4,6 +4,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import fs from "fs/promises";
 import path from "path";
+import { startDevServer } from "../support/dev-server";
 
 const cli = path.resolve(import.meta.dir, "../../packages/pletivo/src/cli.ts");
 const root = path.join(import.meta.dir, "../fixture-astro-css-base");
@@ -40,3 +41,14 @@ test("pagination URLs carry Astro's base, as Astro's paginate adds it", async ()
   const html = await Bun.file(path.join(root, "dist", "list", "1", "index.html")).text();
   expect(html).toContain('href="/docs/list/2"');
 });
+
+test("dev pagination URLs carry Astro's base too", async () => {
+  const server = await startDevServer({ cwd: root, args: ["--no-restart"] });
+  try {
+    const response = await fetch(`${server.url}/docs/list/1`);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain('href="/docs/list/2"');
+  } finally {
+    await server.stop();
+  }
+}, 30_000);

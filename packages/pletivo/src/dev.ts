@@ -53,7 +53,7 @@ import { notFoundPageHtml } from "@pletivo/core/not-found-page";
 import { forgetImageProbe, setImageMode, setSharpResolveBase } from "./image";
 import { setUrlAssetMode } from "./url-asset";
 import { serveSourceCssAssetsInDev } from "./css-assets";
-import { setBase, withBase, stripBase } from "@pletivo/runtime/base";
+import { getBase, setBase, withBase, stripBase } from "@pletivo/runtime/base";
 import {
   resolveFallbackRedirect,
   resolveFallbackRoute,
@@ -1010,7 +1010,8 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
   ): Promise<Record<string, unknown> | null> {
     if (!route.isDynamic) return {};
     if (typeof mod.getStaticPaths === "function") {
-      const paginate = createPaginate(route, config.base || "/", astroHost?.config.trailingSlash);
+      // The base Astro's paginate adds: astro.config's, else pletivo's, as the build takes it.
+      const paginate = createPaginate(route, getBase(), astroHost?.config.trailingSlash);
       const staticPaths: StaticPath[] = await mod.getStaticPaths({ paginate });
       const match = staticPaths.find((sp) => {
         return Object.entries(params).every(([k, v]) => sp.params[k] === v);
