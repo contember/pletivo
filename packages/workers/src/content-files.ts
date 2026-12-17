@@ -406,11 +406,18 @@ class SnapshotAssetsView implements ProjectAssetsView {
    * twin in `public/`) serve the same output either way. Metadata without bytes cannot tell.
    */
   #sameBytes(sources: readonly string[]): boolean {
-    const [first, ...rest] = sources.map((source) => this.#load(source));
+    const [firstSource, ...rest] = sources;
+    const first = firstSource === undefined ? null : this.#load(firstSource);
     if (!(first instanceof Uint8Array)) return false;
-    return rest.every(
-      (bytes) => bytes instanceof Uint8Array && bytes.length === first.length && bytes.every((byte, index) => byte === first[index]),
-    );
+    // One copy at a time beside the first, so several large twins are never all in memory.
+    for (const source of rest) {
+      const bytes = this.#load(source);
+      if (!(bytes instanceof Uint8Array) || bytes.length !== first.length) return false;
+      for (let index = 0; index < first.length; index++) {
+        if (bytes[index] !== first[index]) return false;
+      }
+    }
+    return true;
   }
 }
 

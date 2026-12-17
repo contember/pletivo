@@ -141,6 +141,8 @@ export function imageOutputPath(sourcePath: string, contentHash: string): string
 const IMAGE_CONTENT_TYPES: Record<string, string> = {
   webp: "image/webp",
   avif: "image/avif",
+  heic: "image/heic",
+  heif: "image/heif",
   jpeg: "image/jpeg",
   jpg: "image/jpeg",
   png: "image/png",
@@ -348,9 +350,9 @@ interface IsoBox {
   size: number;
 }
 
-/** The first box named `name` from `offset` on, among siblings; undefined once one runs past the bytes. */
-function findIsoBox(bytes: Uint8Array, view: DataView, name: string, offset: number): IsoBox | undefined {
-  while (offset + 8 <= bytes.length) {
+/** The first box named `name` among siblings in [offset, end); undefined once one runs past the bytes. */
+function findIsoBox(bytes: Uint8Array, view: DataView, name: string, offset: number, end = bytes.length): IsoBox | undefined {
+  while (offset + 8 <= Math.min(end, bytes.length)) {
     const size = view.getUint32(offset);
     if (bytes.length - offset < size) return undefined;
     if (ascii(bytes, offset + 4, offset + 8) === name) return { offset, size };
@@ -379,7 +381,7 @@ function heifDimensions(bytes: Uint8Array, view: DataView): { width: number; hei
   const meta = findIsoBox(bytes, view, "meta", 0);
   const iprp = meta && findIsoBox(bytes, view, "iprp", meta.offset + 12);
   const ipco = iprp && findIsoBox(bytes, view, "ipco", iprp.offset + 8);
-  const ispe = ipco && findIsoBox(bytes, view, "ispe", ipco.offset + 8);
+  const ispe = ipco && findIsoBox(bytes, view, "ispe", ipco.offset + 8, ipco.offset + ipco.size);
   // Too few bytes yet, or no size: 0 lets inferRemoteSize read on.
   if (!ipco || !ispe || ispe.offset + 20 > ipco.offset + ipco.size) return { width: 0, height: 0 };
   return { width: view.getUint32(ispe.offset + 12), height: view.getUint32(ispe.offset + 16) };
