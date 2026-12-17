@@ -122,6 +122,11 @@ test("dev runs the middleware for endpoints, redirects, rewrites and the 404 pag
   await fs.writeFile(path.join(project, "src/pages/api/unloadable.json.ts"), 'throw new Error("unloadable");\nexport function GET() {}\n');
   // A script route without its own extension is an endpoint by its exports, also when it fails to load.
   await fs.writeFile(path.join(project, "src/pages/api/unloadable.ts"), 'throw new Error("unloadable");\nexport function GET() {}\n');
+  // A relative target resolves against the origin, not the rewriting page's URL, as Astro's does.
+  await fs.mkdir(path.join(project, "src/pages/nested"));
+  await fs.writeFile(path.join(project, "src/pages/nested/relative.astro"), '---\nreturn Astro.rewrite("target/");\n---\n');
+  // An encoded target routes on its decoded path, as Astro's does.
+  await fs.writeFile(path.join(project, "src/pages/nested/encoded.astro"), '---\nreturn Astro.rewrite("/caf%C3%A9/");\n---\n');
   const server = await startDevServer({ cwd: project, args: ["--no-restart"] });
   try {
     const answers = await fetchAll(server.url, [
@@ -143,6 +148,8 @@ test("dev runs the middleware for endpoints, redirects, rewrites and the 404 pag
       "/next-target/",
       "/empty/",
       "/caf%C3%A9/",
+      "/nested/relative/",
+      "/nested/encoded/",
     ]);
     expect(answers["/api/data.json"]).toEqual({ status: 200, location: null, body: ASTRO_BUILD["api/data.json"]! });
     expect(answers["/feed.json"]).toEqual({ status: 200, location: null, body: ASTRO_BUILD["feed.json"]! });
@@ -163,6 +170,8 @@ test("dev runs the middleware for endpoints, redirects, rewrites and the 404 pag
       "/status-missing/": page(404, "status=404</p>"),
       // The route matches the decoded path, as Astro's dev server matches it.
       "/caf%C3%A9/": page(200, ASTRO_BUILD["café/index.html"]!.slice(doctype.length)),
+      "/nested/relative/": page(200, target("/target/", "/nested/relative/", "/target/ as /target").slice(doctype.length)),
+      "/nested/encoded/": page(200, "<p>/caf%C3%A9/ origin=/nested/encoded/</p>"),
     });
     expect(answers["/empty/"]?.status).toBe(200);
   } finally {

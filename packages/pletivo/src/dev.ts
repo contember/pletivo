@@ -53,7 +53,7 @@ import { notFoundPageHtml } from "@pletivo/core/not-found-page";
 import { forgetImageProbe, setImageMode, setSharpResolveBase } from "./image";
 import { setUrlAssetMode } from "./url-asset";
 import { serveSourceCssAssetsInDev } from "./css-assets";
-import { setBase, withBase, stripBase } from "@pletivo/runtime/base";
+import { getBase, setBase, withBase, stripBase } from "@pletivo/runtime/base";
 import {
   resolveFallbackRedirect,
   resolveFallbackRoute,
@@ -489,10 +489,11 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       );
     }
     // As Astro's `copyRequest`: the rewriting request, body included, at the target's URL under the base.
-    const targetUrl = new URL(target, req.url);
+    // A relative target resolves against the origin, as Astro's `findRouteToRewrite`; the route follows that URL.
+    const targetUrl = new URL(target, new URL(req.url).origin);
     if (stripBase(targetUrl.pathname) === null) targetUrl.pathname = withBase(targetUrl.pathname);
     const targetRequest = payloadRequest ?? new Request(targetUrl, req);
-    const routePath = rewriteRoutePath(target);
+    const routePath = rewriteRoutePath(decodeRequestPath(targetUrl.pathname));
     for (const route of routes) {
       const params = matchRoute(route, routePath);
       if (params === null) continue;
@@ -512,8 +513,8 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       const response = await resolveRoute(notFound, {}, routePath, targetRequest, context.localeOverride, context);
       if (response !== null) return response;
     }
-    const targetPath = target.split("?")[0] || "/";
-    const defaultPage = defaultNotFoundPage(stripBase(targetPath) ?? targetPath);
+    // Encoded, as dev's own 404 for a direct request and Astro's show it.
+    const defaultPage = defaultNotFoundPage(stripBase(targetUrl.pathname) ?? targetUrl.pathname);
     return (
       (await resolveRoute(DEFAULT_404_ROUTE, {}, routePath, targetRequest, context.localeOverride, context, { module: { default: defaultPage }, page: true })) ??
       defaultPage()
@@ -1010,7 +1011,8 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
   ): Promise<Record<string, unknown> | null> {
     if (!route.isDynamic) return {};
     if (typeof mod.getStaticPaths === "function") {
-      const paginate = createPaginate(route, config.base || "/", astroHost?.config.trailingSlash);
+      // The base Astro's paginate adds: astro.config's, else pletivo's, as the build takes it.
+      const paginate = createPaginate(route, getBase(), astroHost?.config.trailingSlash);
       const staticPaths: StaticPath[] = await mod.getStaticPaths({ paginate });
       const match = staticPaths.find((sp) => {
         return Object.entries(params).every(([k, v]) => sp.params[k] === v);
