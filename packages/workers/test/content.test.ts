@@ -10,6 +10,7 @@ import {
   ContentRefClosedError,
   createLazyProjectAssetsView,
   ProjectAssetOutputAmbiguityError,
+  probeImage,
   type ContentBinding,
   type ContentFileRef,
   type ImageInfo,
@@ -752,11 +753,26 @@ describe("createLazyProjectAssetsView", () => {
   });
 
   test("keeps the map view's ambiguity error for one output name", async () => {
-    const { view } = lazyView(["a/hero.gif", "b/hero.gif"]);
+    // Different bytes whose truncated hashes collide.
+    const view = createLazyProjectAssetsView(
+      ["a/hero.gif", "b/hero.gif"],
+      (source) => Uint8Array.from([...GIF, source === "a/hero.gif" ? 0 : 1]),
+      (bytes, path) => ({ ...probeImage(bytes, path), hash: "12345678" }),
+    );
+    const output = `/${imageOutputPath("a/hero.gif", "12345678")}`;
+
+    expect(() => view.resolveOutput(output)).toThrow(ProjectAssetOutputAmbiguityError);
+  });
+
+  test("serves copies of one image under one output name from the first source", async () => {
+    const { view, reads } = lazyView(["b/hero.gif", "a/hero.gif"]);
     const info = await view.info("a/hero.gif");
     const output = `/${imageOutputPath("a/hero.gif", info?.hash ?? "")}`;
 
-    expect(() => view.resolveOutput(output)).toThrow(ProjectAssetOutputAmbiguityError);
+    const served = await view.resolveOutput(output);
+    expect(served?.source).toBe("a/hero.gif");
+    expect(served?.bytes).toEqual(new Uint8Array(GIF));
+    expect(reads.length).toBeGreaterThan(0);
   });
 });
 

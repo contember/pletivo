@@ -391,7 +391,7 @@ class SnapshotAssetsView implements ProjectAssetsView {
       if (!info || `/${imageOutputPath(source, info.hash)}` !== path) continue;
       matches.push({ path, contentType: imageContentType(info.format), source });
     }
-    if (matches.length > 1) {
+    if (matches.length > 1 && !this.#sameBytes(matches.map((match) => match.source))) {
       const sources = matches.map((match) => match.source);
       this.#ambiguities.set(path, sources);
       throw new ProjectAssetOutputAmbiguityError(path, sources);
@@ -399,6 +399,25 @@ class SnapshotAssetsView implements ProjectAssetsView {
     const resolved = matches[0] ?? null;
     this.#outputs.set(path, resolved);
     return resolved;
+  }
+
+  /**
+   * Whether every source holds the same bytes: copies of one file (a `src/assets` image and its
+   * twin in `public/`) serve the same output either way. Metadata without bytes cannot tell.
+   */
+  #sameBytes(sources: readonly string[]): boolean {
+    const [firstSource, ...rest] = sources;
+    const first = firstSource === undefined ? null : this.#load(firstSource);
+    if (!(first instanceof Uint8Array)) return false;
+    // One copy at a time beside the first, so several large twins are never all in memory.
+    for (const source of rest) {
+      const bytes = this.#load(source);
+      if (!(bytes instanceof Uint8Array) || bytes.length !== first.length) return false;
+      for (let index = 0; index < first.length; index++) {
+        if (bytes[index] !== first[index]) return false;
+      }
+    }
+    return true;
   }
 }
 
