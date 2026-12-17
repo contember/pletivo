@@ -497,22 +497,39 @@ describe("what the host has to serve", () => {
     expect(probed).toEqual(["a/logo.png", "b/logo.png"]);
   });
 
-  test("rejects and caches an exact output collision", () => {
+  test("rejects and caches an exact output collision of different bytes", () => {
     const probed: string[] = [];
+    const other = Uint8Array.from(PNG_4x4);
+    other[other.length - 1] ^= 1;
     const view = createProjectAssetsView(
       new Map([
-        ["b/logo.png", Uint8Array.from(PNG_4x4)],
+        ["b/logo.png", other],
         ["a/logo.png", Uint8Array.from(PNG_4x4)],
       ]),
+      // A truncated content hash that collides.
       (bytes, path) => {
         probed.push(path);
-        return probeImage(bytes, path);
+        return { ...probeImage(bytes, path), hash: HASH };
       },
     );
 
     expectAssetAmbiguity(() => view.resolveOutput(OUTPUT), ["a/logo.png", "b/logo.png"]);
     expectAssetAmbiguity(() => view.resolveOutput(OUTPUT), ["a/logo.png", "b/logo.png"]);
     expect(probed).toEqual(["a/logo.png", "b/logo.png"]);
+  });
+
+  test("copies of one image under one output name serve it, not an ambiguity", async () => {
+    const view = createProjectAssetsView(
+      new Map([
+        ["src/assets/logo.png", Uint8Array.from(PNG_4x4)],
+        ["public/logo.png", Uint8Array.from(PNG_4x4)],
+      ]),
+    );
+
+    const served = await view.resolveOutput(OUTPUT);
+    expect(served?.source).toBe("public/logo.png");
+    expect(served?.bytes).toEqual(PNG_4x4);
+    expect((await view.resolveOutput(OUTPUT))?.source).toBe("public/logo.png");
   });
 
   test("rejects an exact metadata-only output collision", () => {
