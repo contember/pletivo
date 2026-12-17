@@ -489,10 +489,11 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       );
     }
     // As Astro's `copyRequest`: the rewriting request, body included, at the target's URL under the base.
-    const targetUrl = new URL(target, req.url);
+    // A relative target resolves against the origin, as Astro's `findRouteToRewrite`; the route follows that URL.
+    const targetUrl = new URL(target, new URL(req.url).origin);
     if (stripBase(targetUrl.pathname) === null) targetUrl.pathname = withBase(targetUrl.pathname);
     const targetRequest = payloadRequest ?? new Request(targetUrl, req);
-    const routePath = rewriteRoutePath(target);
+    const routePath = rewriteRoutePath(decodeRequestPath(targetUrl.pathname));
     for (const route of routes) {
       const params = matchRoute(route, routePath);
       if (params === null) continue;
@@ -512,7 +513,7 @@ async function devWithContentRuntime(projectRoot: string, config: PletivoConfig)
       const response = await resolveRoute(notFound, {}, routePath, targetRequest, context.localeOverride, context);
       if (response !== null) return response;
     }
-    const targetPath = target.split("?")[0] || "/";
+    const targetPath = decodeRequestPath(targetUrl.pathname);
     const defaultPage = defaultNotFoundPage(stripBase(targetPath) ?? targetPath);
     return (
       (await resolveRoute(DEFAULT_404_ROUTE, {}, routePath, targetRequest, context.localeOverride, context, { module: { default: defaultPage }, page: true })) ??
