@@ -779,6 +779,24 @@ describe("pletivo prepare, subpath imports", () => {
     });
   });
 
+  // The real Astro, not a copy of its map: its container reaches the middleware, and that the
+  // `#astro-internal/ambient-manifest` import which `prepare` once took for a package.
+  test("carries Astro's own astro/container, whose middleware imports #astro-internal/ambient-manifest", async () => {
+    const nua = await fs.realpath(path.resolve(import.meta.dir, "../../node_modules/@nuasite/nua"));
+    const directory = await plainProject({
+      "src/pages/index.astro":
+        '---\nimport { experimental_AstroContainer } from "astro/container";\n---\n<p>{typeof experimental_AstroContainer.create}</p>\n',
+    });
+    await fs.mkdir(path.join(directory, "node_modules"));
+    await fs.symlink(path.dirname(Bun.resolveSync("astro/package.json", nua)), path.join(directory, "node_modules/astro"));
+
+    const site = await prepare(directory);
+    expect(targetFor(site, PAGE, "astro/container")).toEndWith("/dist/container/index.js");
+    const ambient = site.artifact.modules.find((module) => module.id.endsWith("/dist/core/manifest/ambient.js"));
+    if (!ambient) throw new Error("the container no longer reaches Astro's ambient manifest");
+    expect(targetFor(site, ambient.id, "#astro-internal/ambient-manifest")).toEndWith("/dist/core/manifest/ambient-source.js");
+  });
+
   test("names the importer, the import and the reason it has no target", async () => {
     const page = (specifier: string) => ({ "src/pages/index.astro": `---\nimport ${JSON.stringify(specifier)};\n---\n<p>x</p>\n` });
     const manifest = JSON.stringify({ imports: { "#lib/*": "./src/lib/*.ts", "#lib/private/*": null, "#gone": "./src/gone.ts" } });
