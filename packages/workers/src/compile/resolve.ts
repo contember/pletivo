@@ -11,6 +11,7 @@ import {
 import type { TailwindModuleRef } from "@pletivo/core/css-imports";
 import { imageOutputPath } from "@pletivo/core/image";
 import { md5Hex } from "@pletivo/core/md5";
+import { isPackageImport, STYLESHEET_CONDITIONS, WORKER_CONDITIONS } from "@pletivo/core/package-imports";
 import { SVG_WITHOUT_ROOT, svgComponentModuleSource } from "@pletivo/core/svg-component";
 import type { SvgImageMetadata } from "@pletivo/runtime/svg-component";
 import { FRAMEWORK_RENDERERS_UNSUPPORTED, frameworkOfFile } from "@pletivo/runtime/framework-components";
@@ -207,7 +208,11 @@ export class ImportResolver {
     importer: SourceModule,
     rawSpecifier: string,
   ): Promise<ResolutionUse | null> {
-    const resolved = resolveSpecifier(importer.compilePath, rawSpecifier);
+    // A `#…` import of another package is the artifact's to answer, by the specifier as written.
+    const resolved = isPackageImport(rawSpecifier)
+      ? this.#walk.projectPackageImport(importer.compilePath, rawSpecifier, importer.kind === "css" ? STYLESHEET_CONDITIONS : WORKER_CONDITIONS)
+      : resolveSpecifier(importer.compilePath, rawSpecifier);
+    if (resolved === null) return null;
 
     const query = importQuery(resolved);
     if (query !== null) {

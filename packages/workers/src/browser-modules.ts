@@ -15,13 +15,14 @@
 import type { ModuleId } from "@pletivo/core/artifact";
 import { browserStylesheetModule } from "@pletivo/core/browser-stylesheet";
 import { md5Hex } from "@pletivo/core/md5";
+import { BROWSER_CONDITIONS, isPackageImport } from "@pletivo/core/package-imports";
 import { executionNameForModuleId, projectModuleId, type ProjectArtifact } from "./artifact.ts";
 import type { AstroCompiler } from "./astro-compiler.ts";
 import type { CompileCache } from "./compile-cache.ts";
 import type { ProgramScript } from "./compiled-program.ts";
 import { compileCached } from "./compile/compile-file.ts";
 import { extensionOf, projectModuleKind } from "./compile/module-kind.ts";
-import { resolveInFiles } from "./compile/resolve-in-files.ts";
+import { packageImportInFiles, resolveInFiles } from "./compile/resolve-in-files.ts";
 import { collectImports, resolveSpecifier, rewriteImports } from "./rewrite-imports.ts";
 import { WorkspaceSnapshotChangedError, type ProjectFiles } from "./project-store.ts";
 import { stripTypes } from "./transpile.ts";
@@ -318,8 +319,11 @@ export function scriptCandidateSources(scripts: Iterable<ProgramScript>, files: 
       continue;
     }
     for (const specifier of specifiers) {
-      if (!specifier.startsWith(".")) continue;
-      const file = resolveInFiles(resolveSpecifier(importer, specifier), files);
+      if (!specifier.startsWith(".") && !isPackageImport(specifier)) continue;
+      const resolved = isPackageImport(specifier)
+        ? packageImportInFiles(importer, specifier, BROWSER_CONDITIONS, files)
+        : resolveSpecifier(importer, specifier);
+      const file = resolved === null ? null : resolveInFiles(resolved, files);
       if (file === null || seen.has(file)) continue;
       seen.add(file);
       const source = files.get(file);
@@ -412,6 +416,14 @@ async function rewriteForBrowser(
         throw new BrowserModuleError(pathname, `${importer} imports ${JSON.stringify(specifier)}, which is no project file`, 500);
       }
       return moduleUrl(projectModuleId(file));
+    }
+    if (importerFile !== null && isPackageImport(specifier)) {
+      const mapped = packageImportInFiles(importerFile, specifier, BROWSER_CONDITIONS, project.files);
+      const file = mapped === null ? null : resolveInFiles(mapped, project.files);
+      if (file !== null) return moduleUrl(projectModuleId(file));
+      if (mapped !== null) {
+        throw new BrowserModuleError(pathname, `${importer} imports ${JSON.stringify(specifier)}, which is no project file`, 500);
+      }
     }
     const target = project.artifact?.browserResolver.resolve(importer, specifier) ?? null;
     if (version === null || target === null || target.kind !== "module") throw new UnresolvedBrowserImportError(pathname, importer, specifier);

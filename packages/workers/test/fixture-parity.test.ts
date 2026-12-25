@@ -119,6 +119,33 @@ describe("byte parity with pletivo build", () => {
   );
 
   test(
+    "the subpath-imports fixture resolves every #… import as the build does",
+    async () => {
+      const { ok, output } = await localParity("packages/workers/test/fixture-subpath-imports");
+      // The project's own map (a file, patterns, a `?raw` text, an image, a stylesheet, a `<style>`
+      // `@import`, another package) and a package's (Astro's `types` and `default` shape, the longest
+      // prefix, another package, a nested package.json): the build resolves them through Bun, prepare
+      // and this host on their own.
+      expect(output).toContain("1/1 byte-identical");
+      expect(output).toContain("= 1 enumerated path(s)");
+      expect(ok).toBe(true);
+    },
+    60_000,
+  );
+
+  test(
+    "the subpath-island fixture hydrates a component, and its stylesheet, named by #… imports",
+    async () => {
+      const { ok, output } = await localParity("tests/fixture-astro-subpath-island");
+      expect(output).toContain("1/1 byte-identical");
+      expect(output).toContain("= 3 island module(s) served as JavaScript, every import among them");
+      expect(output).toContain("= 3/3 island module(s) byte-identical to pletivo build");
+      expect(ok).toBe(true);
+    },
+    180_000,
+  );
+
+  test(
     "the outside-root fixture scopes a component above the site root the same way",
     async () => {
       const { ok, output } = await localParity("packages/workers/test/fixture-outside-root/site");

@@ -1,0 +1,9 @@
+{
+  "name": "fixture-astro-subpath-island",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#Counter": "./src/components/Counter.jsx",
+    "#components/*": "./src/components/*"
+  }
+}

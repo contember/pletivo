@@ -14,6 +14,13 @@ import {
   tailwindModuleSpecifier,
 } from "@pletivo/core/artifact";
 import { tailwindModuleRefs, type TailwindModuleRef } from "@pletivo/core/css-imports";
+import {
+  BROWSER_CONDITIONS,
+  isPackageImport,
+  resolvePackageImport,
+  STYLESHEET_CONDITIONS,
+  WORKER_CONDITIONS,
+} from "@pletivo/core/package-imports";
 import { bundleBrowserGraph } from "./browser-bundle";
 import { prepareFailure, PrepareError } from "./error";
 import { processedScripts } from "./scripts";
@@ -104,9 +111,6 @@ interface PackageRecord {
   manifest: unknown;
 }
 
-const WORKER_EXPORT_CONDITIONS = ["workerd", "worker", "browser", "import", "default"];
-const STYLESHEET_EXPORT_CONDITIONS = ["style", ...WORKER_EXPORT_CONDITIONS];
-const BROWSER_EXPORT_CONDITIONS = ["browser", "import", "default"];
 // Tailwind's Node loader resolves `@plugin` and `@config` for Node, ES module first.
 const TAILWIND_MODULE_CONDITIONS = ["node", "import", "require", "default"];
 
@@ -220,7 +224,9 @@ export async function prepareModuleGraph(
     if (importerRequests.has(request.specifier)) continue;
     importerRequests.add(request.specifier);
 
-    const kind = classifySpecifier(request.specifier);
+    // What the import names once a `#…` one is followed; the artifact answers it as written.
+    const followed = await followPackageImport(request, request.stylesheet ? STYLESHEET_CONDITIONS : WORKER_CONDITIONS, "resolve");
+    const kind = classifySpecifier(followed.specifier);
     if (kind === "unsupported") {
       throw prepareFailure(
         request.importerFile,
@@ -239,11 +245,11 @@ export async function prepareModuleGraph(
       resolutions.push({
         importer: request.importer,
         specifier: request.specifier,
-        target: { kind: "external", specifier: request.specifier },
+        target: { kind: "external", specifier: followed.specifier },
       });
       continue;
     }
-    if (kind === "virtual" || (kind === "relative" && request.relativeViaVite)) {
+    if (kind === "virtual" || (kind === "relative" && request.relativeViaVite && !isPackageImport(request.specifier))) {
       const frozen = await freezeVirtual(request.specifier, request.importerFile);
       if (!frozen) {
         throw prepareFailure(
@@ -290,17 +296,17 @@ export async function prepareModuleGraph(
     let resolved: string;
     try {
       const queryFile = kind === "relative" && request.importer.startsWith("project:") && !request.stylesheet
-        ? projectQueryFile(request.specifier)
+        ? projectQueryFile(followed.specifier)
         : null;
       if (queryFile !== null) {
-        const candidate = path.resolve(request.resolveFrom, queryFile);
+        const candidate = path.resolve(followed.resolveFrom, queryFile);
         const target = await resolveProjectQueryCandidate(candidate);
         if (target === null) throw new Error(`no file matches ${JSON.stringify(candidate)}`);
         resolved = target;
       } else {
         resolved = await resolveWorkerSpecifier(
-          request.specifier,
-          request.resolveFrom,
+          followed.specifier,
+          followed.resolveFrom,
           request.stylesheet,
         );
       }
@@ -323,7 +329,11 @@ export async function prepareModuleGraph(
 
     // Project-relative imports remain owned by the caller's source map. Relative
     // imports inside carried npm/virtual modules must be closed into the artifact.
-    if (kind === "relative" && request.importer.startsWith("project:")) {
+    if (
+      kind === "relative" &&
+      request.importer.startsWith("project:") &&
+      (!isPackageImport(request.specifier) || (await staysInProject(root, followed.resolveFrom, resolved, request)))
+    ) {
       // An imported `.md` is compiled, so its layout is now an import (`?raw` is its text).
       const markdown = request.specifier.includes("?") ? undefined : markdownSources.get(await canonicalFile(resolved));
       if (markdown !== undefined) enqueueMarkdownLayout(markdown.project, markdown.layout);
@@ -378,10 +388,11 @@ async function prepareTailwindModules(
     if (seen.has(key)) continue;
     seen.add(key);
     const rule = `@${request.hint} ${JSON.stringify(request.specifier)}`;
+    const followed = await followPackageImport(request, TAILWIND_MODULE_CONDITIONS, "resolve");
     let resolved: string;
     try {
       resolved = await canonicalFile(
-        await resolveWorkerSpecifier(request.specifier, request.resolveFrom, false, TAILWIND_MODULE_CONDITIONS),
+        await resolveWorkerSpecifier(followed.specifier, followed.resolveFrom, false, TAILWIND_MODULE_CONDITIONS),
       );
     } catch (error) {
       throw prepareFailure(
@@ -523,7 +534,12 @@ async function prepareBrowserGraph(
   while (queue.length > 0) {
     const request = queue.shift();
     if (!request) continue;
-    const kind = classifySpecifier(request.specifier);
+    const followed = await followPackageImport(
+      { ...request, resolveFrom: path.dirname(request.importerFile) },
+      BROWSER_CONDITIONS,
+      "browser resolve",
+    );
+    const kind = classifySpecifier(followed.specifier);
     if (kind !== "relative" && kind !== "vendor") {
       throw prepareFailure(
         request.importerFile,
@@ -535,10 +551,10 @@ async function prepareBrowserGraph(
     let resolved: string;
     try {
       resolved = await resolveWorkerSpecifier(
-        request.specifier,
-        path.dirname(request.importerFile),
+        followed.specifier,
+        followed.resolveFrom,
         false,
-        BROWSER_EXPORT_CONDITIONS,
+        BROWSER_CONDITIONS,
       );
     } catch (error) {
       if (error instanceof PrepareError) throw error;
@@ -558,7 +574,11 @@ async function prepareBrowserGraph(
       );
     }
 
-    if (kind === "relative" && fromProject) {
+    if (
+      kind === "relative" &&
+      fromProject &&
+      (!isPackageImport(request.specifier) || (await staysInProject(root, followed.resolveFrom, resolved, request)))
+    ) {
       const projectRelative = normalizePath(path.relative(root, await canonicalFile(resolved)));
       if (!isInsideRoot(projectRelative)) {
         throw prepareFailure(request.importerFile, "browser import", `${JSON.stringify(request.specifier)} leaves the project`);
@@ -752,11 +772,83 @@ async function npmModuleId(root: string, canonical: string, hook: string): Promi
   return `npm:${packageIdentity.digest}/${packageRelative}`;
 }
 
+interface SpecifierOrigin {
+  specifier: string;
+  resolveFrom: string;
+}
+
+/**
+ * A `#…` specifier as the nearest `package.json` maps it, to be resolved from that package's
+ * root: `./file` or another package's specifier. Any other specifier is returned as it is.
+ */
+async function followPackageImport(
+  request: SpecifierOrigin & { importerFile: string },
+  conditions: readonly string[],
+  hook: string,
+): Promise<SpecifierOrigin> {
+  const { specifier, resolveFrom } = request;
+  if (!isPackageImport(specifier)) return { specifier, resolveFrom };
+  const scope = await packageScope(resolveFrom);
+  try {
+    if (scope === null) throw new Error(`no package.json was found from ${JSON.stringify(resolveFrom)}`);
+    const target = resolvePackageImport(scope.manifest, specifier, conditions);
+    return { specifier: target.kind === "file" ? target.path : target.specifier, resolveFrom: scope.root };
+  } catch (error) {
+    throw prepareFailure(
+      request.importerFile,
+      hook,
+      `could not resolve ${JSON.stringify(specifier)}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
+/** The package a directory belongs to: the nearest `package.json`, never looked for past a `node_modules`. */
+async function packageScope(from: string): Promise<PackageRecord | null> {
+  let directory = path.resolve(from);
+  while (path.basename(directory) !== "node_modules") {
+    const manifestPath = path.join(directory, "package.json");
+    try {
+      const manifest: unknown = JSON.parse(await fs.readFile(manifestPath, "utf8"));
+      return { root: directory, manifest };
+    } catch (error) {
+      if (!isMissingFile(error)) {
+        throw prepareFailure(manifestPath, "package.json", error instanceof Error ? error.message : String(error));
+      }
+    }
+    const parent = path.dirname(directory);
+    if (parent === directory) return null;
+    directory = parent;
+  }
+  return null;
+}
+
+/**
+ * Whether a project file's `#…` import names a project file, which the consumer resolves live from
+ * its own copy of `package.json`. One outside the project is carried, as a package file is. A map
+ * above the project root is not in the consumer's sources, so it cannot name a live file.
+ */
+async function staysInProject(
+  root: string,
+  scopeRoot: string,
+  resolved: string,
+  request: { importerFile: string; specifier: string },
+): Promise<boolean> {
+  const projectRoot = await canonicalFile(root);
+  if (!isInsideRoot(normalizePath(path.relative(projectRoot, await canonicalFile(resolved))))) return false;
+  if (isInsideRoot(normalizePath(path.relative(projectRoot, await canonicalFile(scopeRoot))))) return true;
+  throw prepareFailure(
+    request.importerFile,
+    "resolve",
+    `${JSON.stringify(request.specifier)} is mapped to a project file by ${JSON.stringify(path.join(scopeRoot, "package.json"))}, ` +
+      `above the project root, which the Workers host does not see; define it in the project's own package.json`,
+  );
+}
+
 async function resolveWorkerSpecifier(
   specifier: string,
   resolveFrom: string,
   stylesheet: boolean,
-  scriptConditions: readonly string[] = WORKER_EXPORT_CONDITIONS,
+  scriptConditions: readonly string[] = WORKER_CONDITIONS,
 ): Promise<string> {
   if (specifier.startsWith(".") || specifier.startsWith("/")) {
     const candidate = specifier.startsWith("/")
@@ -772,7 +864,7 @@ async function resolveWorkerSpecifier(
   if (!packageRecord) {
     throw new Error(`package ${JSON.stringify(parsed.name)} was not found from ${JSON.stringify(resolveFrom)}`);
   }
-  const conditions = stylesheet ? STYLESHEET_EXPORT_CONDITIONS : scriptConditions;
+  const conditions = stylesheet ? STYLESHEET_CONDITIONS : scriptConditions;
   const target = resolvePackageEntry(packageRecord.manifest, parsed.subpath, conditions);
   if (!target) {
     throw new Error(
@@ -833,7 +925,7 @@ async function findPackage(resolveFrom: string, name: string): Promise<PackageRe
 function resolvePackageEntry(
   manifest: unknown,
   subpath: string,
-  conditions: readonly string[] = WORKER_EXPORT_CONDITIONS,
+  conditions: readonly string[] = WORKER_CONDITIONS,
 ): string | null {
   const exportsValue = objectProperty(manifest, "exports");
   if (exportsValue !== undefined) {

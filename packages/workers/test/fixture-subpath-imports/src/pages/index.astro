@@ -1,0 +1,23 @@
+---
+import { describe } from "#demo";
+import { title } from "#site";
+import Card from "#components/Card";
+import note from "#lib/note.txt?raw";
+import mark from "#lib/mark.png";
+import "#styles/page.css";
+---
+
+<html lang="en">
+  <head><title>{title}</title></head>
+  <body>
+    <h1>{title}</h1>
+    <p id="demo">{describe()}</p>
+    <p id="note">{note.trim()}</p>
+    <p id="mark">{mark.width}</p>
+    <Card label="card" />
+  </body>
+</html>
+
+<style>
+  @import "#styles/scoped/scoped.css";
+</style>

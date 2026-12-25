@@ -8,6 +8,7 @@ import { inlineCssImports } from "@pletivo/core/css-inline-imports";
 import { extractImportMetaGlobs, ImportMetaGlobError, rewriteAstroGlobs } from "@pletivo/core/import-meta-glob";
 import { markdownModule } from "@pletivo/core/content/markdown-module";
 import { foreignJsxMessage, frameworkOfJsxImportSource, jsxImportSourcePragma } from "@pletivo/core/framework-jsx";
+import { isPackageImport, STYLESHEET_CONDITIONS } from "@pletivo/core/package-imports";
 import { FRAMEWORK_RENDERERS_UNSUPPORTED } from "@pletivo/runtime/framework-components";
 import type { AstroCompiler, PreprocessedStyles } from "../astro-compiler.ts";
 import type { CompileCache, CompiledFile } from "../compile-cache.ts";
@@ -16,6 +17,7 @@ import type { ProjectFiles } from "../project-store.ts";
 import { collectImports, resolveSpecifier } from "../rewrite-imports.ts";
 import { stripTypes, TranspileError } from "../transpile.ts";
 import { COMPILED, type ModuleKind } from "./module-kind.ts";
+import { packageImportInFiles } from "./resolve-in-files.ts";
 import { MARKDOWN_SPECIFIER } from "../host-aliases.ts";
 import { UnsupportedFileError, type SourceModule } from "./source-module.ts";
 import type { AstroStyles, MdxCompiler, StyleBlock } from "./types.ts";
@@ -183,7 +185,8 @@ async function compileFile(
  * Each plain-CSS `<style>` body with its `@import`s of project files inlined, as Astro's
  * `preprocessStyle` does through Vite, so the compiler scopes the imported rules too.
  * A relative specifier, or a bare one naming a file next to the importer as Vite tries
- * first; anything else stays as written. Every file looked for is recorded, found or not.
+ * first, or a `#…` one `package.json` maps to a file; anything else stays as written.
+ * Every file looked for is recorded, found or not.
  */
 async function preprocessStyles(
   source: string,
@@ -204,11 +207,22 @@ async function preprocessStyles(
     if (is.parent(node)) for (const child of node.children) visit(child);
   };
   visit((await compiler.parse(source)).ast);
+  // Every `package.json` a `#…` import looked at is recorded too: its edit can name another file.
+  const manifests = {
+    get(file: string): string | undefined {
+      const text = files.get(file);
+      imports[file] = text ?? null;
+      return text;
+    },
+  };
   const host = {
     // The file next to the importer, or that name plus `.css`, as Vite's CSS resolver tries first.
     resolve: async (specifier: string, importer: string) => {
       if (specifier.startsWith("/")) return null;
-      const local = resolveSpecifier(importer, specifier.startsWith(".") ? specifier : `./${specifier}`);
+      const local = isPackageImport(specifier)
+        ? packageImportInFiles(importer, specifier, STYLESHEET_CONDITIONS, manifests)
+        : resolveSpecifier(importer, specifier.startsWith(".") ? specifier : `./${specifier}`);
+      if (local === null) return null;
       const candidates = local.endsWith(".css") ? [local] : [local, `${local}.css`];
       const found = candidates.find((candidate) => files.has(candidate));
       if (found !== undefined) return found;

@@ -1,0 +1,6 @@
+---
+import { shout } from "#lib/shout.ts";
+const { label } = Astro.props;
+---
+
+<article class="card">{shout(label)}</article>

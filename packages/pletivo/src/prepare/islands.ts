@@ -40,6 +40,7 @@ import {
   type FrameworkCompiler,
 } from "@pletivo/core/framework-compile/types";
 import { createIslandClientUrls } from "@pletivo/core/island-urls";
+import { isPackageImport } from "@pletivo/core/package-imports";
 import type { BunPlugin, Loader } from "bun";
 import {
   buildAstroIslands,
@@ -589,6 +590,12 @@ function stylesheetPlugin(projectRoot: string, refuse: (source: string, reason: 
       build.onResolve({ filter: /\.css($|\?)/ }, (args) => {
         const importer = displayPath(projectRoot, args.importer);
         if (args.path.includes("?")) return refuse(importer, `imports ${JSON.stringify(args.path)}; a query on a stylesheet import is not supported on the Workers host`);
+        if (isPackageImport(args.path)) {
+          // Refused by `projectStylesheet` when it names a package's stylesheet.
+          const file = resolvedFile(args.path, path.dirname(args.importer));
+          if (file === null) return refuse(importer, `imports ${JSON.stringify(args.path)}, which no package.json "imports" maps to a file`);
+          return { path: projectStylesheet(projectRoot, file, args.importer), namespace: STYLESHEET_NAMESPACE };
+        }
         if (!args.path.startsWith(".")) {
           return refuse(importer, `imports the package stylesheet ${JSON.stringify(args.path)}; a framework component's stylesheets must be the project's own on the Workers host`);
         }

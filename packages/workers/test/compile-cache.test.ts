@@ -210,6 +210,22 @@ describe("a warm cache", () => {
     expect(stylesOf(after, "src/pages/a.astro")?.blocks[0].css).toBe(".a:where(.astro-7hbabigb){color:red}");
   });
 
+  test("recompiles a component when package.json maps its <style>'s #… @import to another file", async () => {
+    const manifest = (theme: string) => JSON.stringify({ imports: { "#theme": `./src/styles/${theme}.css` } });
+    const files = new Map([
+      ["package.json", manifest("red")],
+      ["src/pages/a.astro", `<p class="a">a</p>\n<style>@import "#theme";</style>\n`],
+      ["src/styles/red.css", ".a { color: red; }\n"],
+      ["src/styles/blue.css", ".a { color: blue; }\n"],
+    ]);
+    const options = { assets: ASSET_VIEW, srcDir: "src", compiler, cache: createCompileCache(), entries: ["src/pages/a.astro"] };
+
+    const before = await compileProject({ ...options, files });
+    expect(stylesOf(before, "src/pages/a.astro")?.blocks[0].css).toBe(".a:where(.astro-7hbabigb){color:red}");
+    const after = await compileProject({ ...options, files: new Map(files).set("package.json", manifest("blue")) });
+    expect(stylesOf(after, "src/pages/a.astro")?.blocks[0].css).toBe(".a:where(.astro-7hbabigb){color:blue}");
+  });
+
   test("resolves an extensionless <style> @import to the .css file, not a module", async () => {
     const files = new Map([
       ["src/pages/a.astro", `<p class="a">a</p>\n<style>@import "../styles/theme";</style>\n`],

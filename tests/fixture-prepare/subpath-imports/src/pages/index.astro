@@ -1,0 +1,14 @@
+---
+import { glob } from "#loaders";
+import { side } from "#pkg";
+import { runtime } from "#runtime";
+---
+
+<p>{side} {runtime} {typeof glob}</p>
+
+<script>
+  import { openMenu } from "#lib/menu.ts";
+  import { side } from "#pkg";
+  import { runtime } from "#runtime";
+  openMenu(side, runtime);
+</script>
