@@ -325,6 +325,8 @@ export interface CollectionEntry<T = Record<string, unknown>> {
   id: string;
   /** Legacy content collections only (Astro's `entry.slug`); `getEntry()` matches it instead of `id`. */
   slug?: string;
+  /** The name of the collection the entry belongs to. */
+  collection: string;
   data: T;
   body: string;
   /**
@@ -1372,6 +1374,7 @@ async function buildEntries(
         const entry: InternalCollectionEntry = {
           id: raw.id,
           ...(raw.slug !== undefined ? { slug: raw.slug } : {}),
+          collection: name,
           data: validatedData,
           body: raw.body,
           render: async (components) => {
@@ -1415,6 +1418,7 @@ async function buildEntries(
       const entry: InternalCollectionEntry = {
         id: raw.id,
         ...(raw.slug !== undefined ? { slug: raw.slug } : {}),
+        collection: name,
         data: validatedData,
         body: raw.body,
         render: async () => {

@@ -76,6 +76,31 @@ describe("collections defined without a loader (Astro 5 legacy collections)", ()
     expect(await runWithBunContentRuntime(() => getDataEntryById("authors", "nobody"))).toBeUndefined();
   });
 
+  test("an entry names its collection, whichever lookup and file kind it comes from", async () => {
+    const found = await runWithBunContentRuntime(async () => {
+      const [refs] = await getCollection<{ doc: Reference }>("refs");
+      return {
+        docs: [
+          ...(await getCollection("docs")), // .md, .mdx and .mdoc
+          await getEntry("docs", "intro"),
+          await getEntry("docs", "page"),
+          await getEntry({ collection: "docs", slug: "renamed" }),
+          await getEntry(refs?.data.doc),
+          await getEntryBySlug("docs", "renamed"),
+        ],
+        authors: [
+          ...(await getCollection("authors")), // .json and .yaml
+          await getEntry("authors", "jane"),
+          await getDataEntryById("authors", "jane"),
+        ],
+        orphan: await getCollection("orphan"),
+      };
+    });
+    expect(found.docs.map((e) => e?.collection)).toEqual(found.docs.map(() => "docs"));
+    expect(found.authors.map((e) => e?.collection)).toEqual(found.authors.map(() => "authors"));
+    expect(found.orphan.map((e) => e.collection)).toEqual(["orphan"]);
+  });
+
   test("getEntry takes a { collection, slug } lookup", async () => {
     const entry = await runWithBunContentRuntime(() => getEntry({ collection: "docs", slug: "renamed" }));
     expect(entry?.id).toBe("custom.md");

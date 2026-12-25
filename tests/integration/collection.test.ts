@@ -41,6 +41,23 @@ describe("content collections", () => {
     }
   });
 
+  test("an entry names its collection, on the first load, from the cache and in a filter", async () => {
+    await runWithBunContentRuntime(async () => {
+      await initCollections(fixtureRoot);
+      const seenByFilter: string[] = [];
+      const loaded = await getCollection("blog", (entry) => seenByFilter.push(entry.collection) > 0);
+      const cached = await getCollection("blog");
+      expect(loaded.map((e) => e.collection)).toEqual(["blog", "blog"]);
+      expect(cached.map((e) => e.collection)).toEqual(["blog", "blog"]);
+      expect(seenByFilter).toEqual(["blog", "blog"]);
+
+      // As in Astro, an entry is itself a lookup for getEntry().
+      const entry = await getEntry("news", "cs/praha-2");
+      expect(entry?.collection).toBe("news");
+      expect((await getEntry(entry))?.id).toBe("cs/praha-2");
+    });
+  });
+
   test("entry IDs are derived from filenames", async () => {
     const posts = await runWithBunContentRuntime(() => getCollection("blog"));
     const ids = posts.map((p) => p.id).sort();

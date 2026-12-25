@@ -1,0 +1,13 @@
+---
+import { getCollection, getEntry } from "astro:content";
+
+const address = (entry) => `${entry.collection}/${entry.id}`;
+const authors = (await getCollection("authors")).sort((a, b) => a.id.localeCompare(b.id));
+const post = await getEntry("posts", "hello");
+const author = await getEntry(post.data.author);
+const again = await getEntry(author);
+const [inline] = await getCollection("inline", (entry) => entry.collection === "inline");
+---
+<p>{authors.map(address).join(", ")}</p>
+<p>{address(post)}, {address(author)}, {address(again)}</p>
+<p>{address(inline)}: {inline.data.collection}</p>
