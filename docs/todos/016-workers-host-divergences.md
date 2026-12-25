@@ -41,7 +41,9 @@ These contracts landed after the measurements below. They are the current baseli
   project file stays live, like a relative import, so **the host's file map must hold the
   project's `package.json`**; one that names another package is the artifact's to answer. A
   map above the project root (a workspace's) can name files outside the project, which
-  `prepare` carries, but not the project's own, which it refuses. Conditions are the ones
+  `prepare` carries, but not the project's own, which it refuses. It also refuses a query
+  (`#x?raw`) on an import that leaves the project, since the artifact carries only modules;
+  the Bun host answers it. Conditions are the ones
   carried packages get (`workerd`, `worker`, `browser`, `import`, plus `style` for an
   `@import`; `browser` and `import` in a `<script>`), so a map that tells hosts apart can
   answer them differently. Bun is looser than Node where this resolver is not: it accepts
