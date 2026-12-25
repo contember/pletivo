@@ -29,12 +29,24 @@ export function getDevVersion(): number {
  * Bare specifiers (`'preact'`, `'bun:test'`) and non-literal dynamic imports
  * (`import(path)`, template literals) are left alone.
  *
+ * A `#…` subpath import becomes the file `packageImportFile` names for it, versioned; one it
+ * answers with null is left alone.
+ *
  * No-op at version 0 so production builds are never rewritten.
  */
-export function applyDevCacheBust(code: string, version: number): string {
+export function applyDevCacheBust(
+  code: string,
+  version: number,
+  packageImportFile: (specifier: string) => string | null = () => null,
+): string {
   if (version <= 0) return code;
   return code.replace(
-    /(\bfrom\s+['"]|\bimport\s*\(?\s*['"])(\.{1,2}\/[^'"?]+)(['"])/g,
-    `$1$2?v=${version}$3`,
+    /(\bfrom\s+['"]|\bimport\s*\(?\s*['"])(\.{1,2}\/[^'"?]+|#[^'"?]+)(['"])/g,
+    (written, before: string, specifier: string, quote: string) => {
+      const file = specifier.startsWith("#") ? packageImportFile(specifier) : specifier;
+      // A path that would need escaping in the literal stays as written.
+      if (file === null || /['"\\\n]/.test(file)) return written;
+      return `${before}${file}?v=${version}${quote}`;
+    },
   );
 }

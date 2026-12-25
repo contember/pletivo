@@ -14,7 +14,8 @@
 
 import path from "path";
 import { fileURLToPath } from "url";
-import { applyDevCacheBust, getDevVersion, stripQuery } from "@pletivo/core/dev-cache";
+import { stripQuery } from "@pletivo/core/dev-cache";
+import { bustDevImports } from "./dev-imports";
 import type { PletivoConfig } from "./config";
 import { substituteImportMetaEnv } from "./import-meta-env";
 import { expandModuleGlobs } from "./import-meta-glob";
@@ -315,7 +316,7 @@ export async function compileMdx(source: string, filePath: string): Promise<stri
   // JSON needs this too so translation dictionaries reload on edit.
   const substituted = substituteImportMetaEnv(compiled.code, "js");
   const globbed = expandModuleGlobs(substituted, filePath, "js", false)?.code ?? substituted;
-  const code = applyDevCacheBust(globbed, getDevVersion());
+  const code = bustDevImports(globbed, filePath);
   // Absolute paths, so the imports resolve even when pletivo is run from source.
   return mdxModule(code, compiled.exportsComponents, {
     astro: astro !== undefined,

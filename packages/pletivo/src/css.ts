@@ -4,6 +4,7 @@ import { existsSync } from "fs";
 import { Glob } from "bun";
 import { getScssOutput } from "./scss";
 import { cssPreludeRules, type CssPreludeRule } from "@pletivo/core/css-imports";
+import { isPackageImport } from "@pletivo/core/package-imports";
 import { importOrderedCss, planJsImportedCss } from "./js-imported-css";
 import { minifyCss } from "./css-minify";
 import { rewriteSourceCssAssetUrls } from "./css-assets";
@@ -214,10 +215,18 @@ async function concatSourceCss(srcPath: string, files: readonly string[]): Promi
   return [...(charset === null ? [] : [charset]), ...hoisted, ...bodies].join("\n\n");
 }
 
-/** The fallback file an unconditional relative `@import` names; null for a URL, a package, or a missing file. */
+/** The fallback file an unconditional relative or `#…` `@import` names; null for a URL, a package, or a missing file. */
 function inlinedImport(importer: string, rule: CssPreludeRule, sources: ReadonlyMap<string, string>): string | null {
   if (rule.name !== "import" || rule.conditions !== "") return null;
   if (rule.target.startsWith("/") || /^[a-z][a-z0-9+.-]*:/i.test(rule.target)) return null;
+  if (isPackageImport(rule.target)) {
+    try {
+      const mapped = Bun.resolveSync(rule.target, path.dirname(importer));
+      return sources.has(mapped) ? mapped : null;
+    } catch {
+      return null;
+    }
+  }
   const file = path.resolve(path.dirname(importer), rule.target);
   return sources.has(file) ? file : null;
 }

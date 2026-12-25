@@ -12,6 +12,7 @@ import { fileURLToPath } from "url";
 import { markdownModule } from "@pletivo/core/content/markdown-module";
 import { applyDevCacheBust, getDevVersion, stripQuery } from "@pletivo/core/dev-cache";
 import { recordAstroImports } from "./astro-css-order";
+import { packageImportFile } from "./dev-imports";
 import { collectCssSideEffectImports } from "./js-imported-css";
 
 const markdownContentPath = path.join(path.dirname(fileURLToPath(import.meta.url)), "markdown-content.ts");
@@ -40,17 +41,18 @@ export async function registerMdPlugin(): Promise<void> {
         recordAstroImports(file, code);
         const relative = path.relative(settings?.projectRoot ?? process.cwd(), file);
         await collectCssSideEffectImports(file, code, `md:${relative}`);
-        return { contents: cacheBustImports(code, getDevVersion()), loader: "js" };
+        return { contents: cacheBustImports(code, getDevVersion(), file), loader: "js" };
       });
     },
   });
 }
 
 /** Dev cache busting on the import lines only: the Markdown, a string literal, may show an import as text. */
-export function cacheBustImports(code: string, version: number): string {
+export function cacheBustImports(code: string, version: number, file: string): string {
+  const packageImport = (specifier: string) => packageImportFile(specifier, file);
   return code
     .split("\n")
-    .map((line) => (line.startsWith("import ") ? applyDevCacheBust(line, version) : line))
+    .map((line) => (line.startsWith("import ") ? applyDevCacheBust(line, version, packageImport) : line))
     .join("\n");
 }
 

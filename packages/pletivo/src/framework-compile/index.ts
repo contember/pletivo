@@ -3,7 +3,8 @@
  * each loading the compiler package installed in the project.
  */
 import path from "path";
-import { applyDevCacheBust, getDevVersion, stripQuery } from "@pletivo/core/dev-cache";
+import { stripQuery } from "@pletivo/core/dev-cache";
+import { bustDevImports } from "../dev-imports";
 import type { BunPlugin } from "bun";
 import type { AstroRendererEntry } from "@pletivo/core/astro-host/renderers";
 import { offeredSuffix, type FrameworkCompileTarget, type FrameworkCompiler } from "@pletivo/core/framework-compile/types";
@@ -75,7 +76,7 @@ export function frameworkCompilePlugin(options: FrameworkCompilePluginOptions): 
         const source = await Bun.file(filename).text();
         // Project source only, as `project-source-plugin` busts: a library's `./store.js?v=N` is a second instance.
         const bust = (code: string) =>
-          options.loadedByRuntime && isProjectSourceFile(filename) ? applyDevCacheBust(code, getDevVersion()) : code;
+          options.loadedByRuntime && isProjectSourceFile(filename) ? bustDevImports(code, filename) : code;
         for (const compiler of options.compilers) {
           if (suffix === null || !compiler.extensions.includes(suffix)) continue;
           const output = await compiler.compile({ source, filename, target: options.target });

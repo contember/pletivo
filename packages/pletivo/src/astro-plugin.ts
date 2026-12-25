@@ -24,7 +24,8 @@ import { is } from "@astrojs/compiler/utils";
 import type { Node } from "@astrojs/compiler/types";
 import { imageUrlFor, probeAndRegisterImage } from "./image";
 import { registerUrlAsset } from "./url-asset";
-import { applyDevCacheBust, getDevVersion, stripQuery } from "@pletivo/core/dev-cache";
+import { stripQuery } from "@pletivo/core/dev-cache";
+import { bustDevImports } from "./dev-imports";
 import { stripTypes } from "./transpile";
 import { minifyCss } from "./css-minify";
 import { astroConfigModuleSource } from "./astro-config-module";
@@ -589,7 +590,7 @@ export async function registerAstroPlugin(): Promise<void> {
         // transitive imports (not just the top-level page). Without this,
         // editing a child component, stylesheet, or translation dictionary
         // doesn't cause it to be re-loaded.
-        cleanedCode = applyDevCacheBust(cleanedCode, getDevVersion());
+        cleanedCode = bustDevImports(cleanedCode, cleanPath);
 
         return {
           contents: cleanedCode,

@@ -105,6 +105,15 @@ describe("applyDevCacheBust", () => {
     expect(applyDevCacheBust(already, 5)).toBe(already);
   });
 
+  test("versions the file a #… import names, and leaves one that names none", () => {
+    const files: Record<string, string> = { "#lib/a": "/p/src/lib/a.ts", "#quote": "/p/it's.ts" };
+    const code = [`import a from "#lib/a";`, `import pkg from "#pkg";`, `import q from "#quote";`, `const text = "jump from '#intro'";`].join("\n");
+    expect(applyDevCacheBust(code, 3, (specifier) => files[specifier] ?? null)).toBe(
+      code.replace(`"#lib/a"`, `"/p/src/lib/a.ts?v=3"`),
+    );
+    expect(applyDevCacheBust(code, 3)).toBe(code);
+  });
+
   test("combines all rewrites in a single pass", () => {
     const code = [
       `import Header from "../components/Header.astro";`,
