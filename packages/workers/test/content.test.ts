@@ -354,6 +354,33 @@ const { note } = Astro.props;
     expect(paths.map((path) => path.pathname).sort()).toEqual(["/", "/notes/a/", "/notes/b/"]);
   });
 
+  test("an entry names its collection, from a query and from getStaticPaths props", async () => {
+    const files = project({ "a.md": note("Alpha") });
+    files.set(
+      "src/pages/notes/[slug].astro",
+      `---
+import { getCollection, getEntry } from "astro:content";
+export async function getStaticPaths() {
+  const notes = await getCollection("notes");
+  return notes.map((note) => ({ params: { slug: note.id }, props: { note } }));
+}
+const { note } = Astro.props;
+const queried = await getEntry("notes", "a");
+---
+<html><body><p>{note.collection}/{note.id}</p><p>{queried.collection}/{queried.id}</p></body></html>
+`,
+    );
+    const page = await renderPage({
+      files,
+      pathname: "/notes/a/",
+      loader,
+      compiler,
+      content: contentAccess(),
+      executionNamespace: EXECUTION_NAMESPACE,
+    });
+    expect(page.html).toContain("<p>notes/a</p><p>notes/a</p>");
+  });
+
   test("read a collection without a loader from src/content/<name>, and warn when it is empty", async () => {
     const files = new Map<string, string>([
       [

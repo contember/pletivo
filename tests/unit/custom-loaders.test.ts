@@ -53,6 +53,21 @@ describe("function loader", () => {
     expect(ids).toEqual(["post-1", "post-2"]);
   });
 
+  test("an entry names its collection, and a `collection` field of its own stays in data", async () => {
+    installCollections({
+      articles: defineCollection({
+        loader: async () => [{ id: "post-1", collection: "spring" }],
+        schema: z.object({ collection: z.string() }),
+      }),
+    });
+    const entry = await runWithBunContentRuntime(async () => {
+      await initCollections(fixtureRoot);
+      return getEntry("articles", "post-1");
+    });
+    expect(entry?.collection).toBe("articles");
+    expect(entry?.data).toEqual({ collection: "spring" });
+  });
+
   test("entry data is validated against schema", async () => {
     const entry = await runWithBunContentRuntime(() => getEntry("articles", "post-1"));
     expect(entry).toBeDefined();
@@ -106,6 +121,7 @@ describe("Astro Content Layer loader", () => {
   test("loads entries from Astro Content Layer loader", async () => {
     const entries = await runWithBunContentRuntime(() => getCollection("cms"));
     expect(entries.length).toBe(3);
+    expect(entries.map((e) => e.collection)).toEqual(["cms", "cms", "cms"]);
   });
 
   test("entries are validated against schema", async () => {
