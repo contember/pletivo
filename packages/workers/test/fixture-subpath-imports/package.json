@@ -1,0 +1,16 @@
+{
+  "name": "pletivo-subpath-imports-fixture",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#site": "./src/lib/site.ts",
+    "#lib/*": "./src/lib/*",
+    "#components/*": "./src/components/*.astro",
+    "#styles/*": "./src/styles/*",
+    "#styles/scoped/*": "./styles/*",
+    "#demo": {
+      "types": "./src/lib/missing.d.ts",
+      "default": "pletivo-subpath-demo"
+    }
+  }
+}

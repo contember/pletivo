@@ -16,7 +16,8 @@
  */
 
 import path from "path";
-import { applyDevCacheBust, getDevVersion, stripQuery } from "@pletivo/core/dev-cache";
+import { stripQuery } from "@pletivo/core/dev-cache";
+import { bustDevImports } from "./dev-imports";
 import { escapeRegex } from "@pletivo/core/escape-regex";
 import { offeredSuffix, type FrameworkCompiler } from "@pletivo/core/framework-compile/types";
 import type { SourceLoader } from "./code-occurrences";
@@ -99,7 +100,7 @@ export async function registerProjectSourcePlugin(
         const source = expandModuleGlobs(written, cleanPath, loader, false)?.code ?? written;
         const compiled = await compileProjectFile(source, cleanPath);
         return {
-          contents: applyDevCacheBust(compiled?.code ?? source, getDevVersion()),
+          contents: bustDevImports(compiled?.code ?? source, cleanPath),
           loader: compiled?.loader ?? loader,
         };
       });

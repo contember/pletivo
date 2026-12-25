@@ -746,6 +746,99 @@ describe("pletivo prepare", () => {
   });
 });
 
+describe("pletivo prepare, subpath imports", () => {
+  const PAGE = "project:src/pages/index.astro";
+  const subpathProject = path.join(fixtures, "subpath-imports");
+
+  test("carries what a package's own #… import names, by worker conditions on the server and browser ones in a script", async () => {
+    const site = await prepare(subpathProject);
+    const pkg = targetFor(site, PAGE, "#pkg");
+    expect(pkg).toEndWith("/index.js");
+    expect(moduleById(site, targetFor(site, pkg, "#side")).source).toContain("workerd-side");
+
+    const code = bundleCode(site, browserTarget(site, ANY_PROJECT_IMPORTER, "#pkg"));
+    expect(code).toContain("browser-side");
+    expect(code).not.toContain("workerd-side");
+  });
+
+  test("leaves a project's #… import of its own file live, and closes what that file imports", async () => {
+    const site = await prepare(subpathProject);
+    const live = ["#runtime", "#lib/menu.ts"];
+    const edges = [...site.artifact.resolutions, ...(site.artifact.browserResolutions ?? [])];
+    expect(edges.filter((edge) => live.includes(edge.specifier))).toEqual([]);
+    expect(site.artifact.modules.some((module) => module.source.includes('runtime = "'))).toBe(false);
+    expect(bundleCode(site, browserTarget(site, ANY_PROJECT_IMPORTER, "subpath-pkg/extra"))).toContain("extra-module");
+  });
+
+  test("answers a #… import of a module the host provides with that module", async () => {
+    const site = await prepare(subpathProject);
+    expect(site.artifact.resolutions).toContainEqual({
+      importer: PAGE,
+      specifier: "#loaders",
+      target: { kind: "external", specifier: "astro/loaders" },
+    });
+  });
+
+  // The real Astro, not a copy of its map: its container reaches the middleware, and that the
+  // `#astro-internal/ambient-manifest` import which `prepare` once took for a package.
+  test("carries Astro's own astro/container, whose middleware imports #astro-internal/ambient-manifest", async () => {
+    const nua = await fs.realpath(path.resolve(import.meta.dir, "../../node_modules/@nuasite/nua"));
+    const directory = await plainProject({
+      "src/pages/index.astro":
+        '---\nimport { experimental_AstroContainer } from "astro/container";\n---\n<p>{typeof experimental_AstroContainer.create}</p>\n',
+    });
+    await fs.mkdir(path.join(directory, "node_modules"));
+    await fs.symlink(path.dirname(Bun.resolveSync("astro/package.json", nua)), path.join(directory, "node_modules/astro"));
+
+    const site = await prepare(directory);
+    expect(targetFor(site, PAGE, "astro/container")).toEndWith("/dist/container/index.js");
+    const ambient = site.artifact.modules.find((module) => module.id.endsWith("/dist/core/manifest/ambient.js"));
+    if (!ambient) throw new Error("the container no longer reaches Astro's ambient manifest");
+    expect(targetFor(site, ambient.id, "#astro-internal/ambient-manifest")).toEndWith("/dist/core/manifest/ambient-source.js");
+  });
+
+  test("names the importer, the import and the reason it has no target", async () => {
+    const page = (specifier: string) => ({ "src/pages/index.astro": `---\nimport ${JSON.stringify(specifier)};\n---\n<p>x</p>\n` });
+    const manifest = JSON.stringify({ imports: { "#lib/*": "./src/lib/*.ts", "#lib/private/*": null, "#gone": "./src/gone.ts" } });
+    const undefinedKey = await plainProject({ ...page("#other"), "package.json": manifest });
+    await expectPrepareError(undefinedKey, 'src/pages/index.astro (resolve): could not resolve "#other": "imports" in its package.json does not define it');
+    const excluded = await plainProject({ ...page("#lib/private/x"), "package.json": manifest });
+    await expectPrepareError(excluded, '"imports" key "#lib/private/*" in its package.json has no target');
+    const missing = await plainProject({ ...page("#gone"), "package.json": manifest });
+    await expectPrepareError(missing, 'could not resolve "#gone": no file matches');
+  });
+
+  test("refuses a query on a #… import that leaves the project, whose module would be the wrong value", async () => {
+    const page = (specifier: string) => `---\nimport text from ${JSON.stringify(specifier)};\n---\n<p>{text}</p>\n`;
+    const toPackage = await plainProject({
+      "package.json": JSON.stringify({ imports: { "#ui": "some-package/file" } }),
+      "src/pages/index.astro": page("#ui?raw"),
+    });
+    await expectPrepareError(toPackage, 'src/pages/index.astro (resolve): could not resolve "#ui?raw": it is mapped to "some-package/file"');
+    const toWorkspace = await plainProject({
+      "package.json": JSON.stringify({ imports: { "#shared/*": "./shared/*.ts" } }),
+      "shared/label.ts": 'export default "label";\n',
+      "site/src/pages/index.astro": page("#shared/label?raw"),
+    });
+    await expectPrepareError(path.join(toWorkspace, "site"), 'could not resolve "#shared/label?raw": it is mapped to a file outside the project');
+  });
+
+  test("carries a file outside the project a workspace root's map names, and refuses one inside it", async () => {
+    const files = {
+      "package.json": JSON.stringify({ imports: { "#shared/*": "./shared/*.ts", "#site/*": "./site/src/*" } }),
+      "shared/label.ts": 'export const label = "shared-label";\n',
+      "site/src/lib/own.ts": "export const own = 1;\n",
+    };
+    const outside = await plainProject({ ...files, "site/src/pages/index.astro": '---\nimport { label } from "#shared/label";\n---\n<p>{label}</p>\n' });
+    const site = await prepare(path.join(outside, "site"));
+    expect(moduleById(site, targetFor(site, PAGE, "#shared/label")).source).toContain("shared-label");
+    __resetForTests();
+
+    const inside = await plainProject({ ...files, "site/src/pages/index.astro": '---\nimport { own } from "#site/lib/own.ts";\n---\n<p>{own}</p>\n' });
+    await expectPrepareError(path.join(inside, "site"), "define it in the project's own package.json");
+  });
+});
+
 describe("pletivo prepare, browser scripts", () => {
   const browserProject = path.join(fixtures, "browser-scripts");
 
@@ -941,6 +1034,16 @@ async function temporaryRepository(): Promise<string> {
 /** A temporary repository holding `files`, keyed by path relative to its root. */
 async function projectWithFiles(files: Readonly<Record<string, string>>): Promise<string> {
   const directory = await temporaryRepository();
+  for (const [file, source] of Object.entries(files)) {
+    await fs.mkdir(path.dirname(path.join(directory, file)), { recursive: true });
+    await fs.writeFile(path.join(directory, file), source);
+  }
+  return directory;
+}
+
+/** A temporary directory holding `files`, no repository and no `node_modules`. */
+async function plainProject(files: Readonly<Record<string, string>>): Promise<string> {
+  const directory = await temporaryDirectory();
   for (const [file, source] of Object.entries(files)) {
     await fs.mkdir(path.dirname(path.join(directory, file)), { recursive: true });
     await fs.writeFile(path.join(directory, file), source);

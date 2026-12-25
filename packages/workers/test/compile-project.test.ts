@@ -437,6 +437,36 @@ import { helper } from "../lib/util";
     ]);
   });
 
+  test("resolves a #… import through the nearest package.json of the project, by worker conditions", async () => {
+    const built = await compileProject({
+      files: new Map([
+        ["package.json", JSON.stringify({ imports: { "#lib/*": "./src/lib/*", "#styles/*": { style: "./src/styles/*.css" } } })],
+        ["src/pages/index.astro", `---\nimport { NAME } from "#lib/name";\nimport { own } from "../widgets/own.ts";\nimport "../styles/site.css";\n---\n<p>{NAME}{own}</p>\n`],
+        ["src/lib/name.ts", `export const NAME = "pletivo";\n`],
+        ["src/styles/site.css", `@import "#styles/base";\n`],
+        ["src/styles/base.css", `p { margin: 0; }\n`],
+        // A nested scope answers alone, even for a key only the outer one has.
+        ["src/widgets/package.json", JSON.stringify({ imports: { "#lib/*": { node: "./node/*.ts", workerd: "./lib/*.ts" } } })],
+        ["src/widgets/own.ts", `export { own } from "#lib/own";\n`],
+        ["src/widgets/lib/own.ts", `export const own = "own";\n`],
+      ]),
+      compiler,
+    });
+    expect(importsOf(built, "src/pages/index.astro")).toEqual(["src/lib/name.ts", "src/widgets/own.ts"]);
+    expect(importsOf(built, "src/widgets/own.ts")).toEqual(["src/widgets/lib/own.ts"]);
+    expect([...built.styleGraph.modules]).toContain("project:src/styles/base.css");
+  });
+
+  test("leaves a #… import of another package, or an undefined one, to the artifact, and names it when that has none", async () => {
+    for (const imports of [{ "#x": "some-package" }, { "#y": "./src/y.ts" }, undefined]) {
+      const files = new Map([
+        ["package.json", JSON.stringify({ imports })],
+        ["src/pages/a.astro", `---\nimport "#x";\n---\n<p>a</p>\n`],
+      ]);
+      await expect(compileProject({ files, compiler })).rejects.toThrow(/src\/pages\/a\.astro.*"#x"/);
+    }
+  });
+
   test("fails loudly when no project file or artifact answers a specifier", async () => {
     await expect(
       compileProject({

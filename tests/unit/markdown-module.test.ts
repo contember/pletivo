@@ -63,7 +63,7 @@ describe("markdownModule", () => {
 
   test("dev cache busting versions the layout import and leaves an import shown in the Markdown alone", () => {
     const code = compile("---\nlayout: ../layouts/Post.astro\n---\n\nRun `import './example.js'`.\n", "src/pages/a.md");
-    const busted = cacheBustImports(code, 4);
+    const busted = cacheBustImports(code, 4, "src/pages/a.md");
     expect(line(busted, "import $$Layout")).toBe('import $$Layout from "../layouts/Post.astro?v=4";');
     expect(line(busted, "const $$body")).toBe(line(code, "const $$body"));
     expect(line(code, "const $$body")).toContain("import './example.js'");

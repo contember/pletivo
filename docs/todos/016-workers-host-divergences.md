@@ -34,6 +34,20 @@ These contracts landed after the measurements below. They are the current baseli
   identity. With `artifactPath` the host compares them with
   the workspace and names changed ones in `x-pletivo-artifact-stale`: a warning, never a
   failure ([023 §10.4](023-live-workspace-architecture.md)).
+- Node subpath imports (`#…`) resolve through the `imports` map of the importer's nearest
+  `package.json`, by one resolver both `prepare` and this host use
+  (`@pletivo/core/package-imports`); the Bun host leaves them to Bun. A package's own are
+  closed into the artifact under the specifier as written. A project file's that names a
+  project file stays live, like a relative import, so **the host's file map must hold the
+  project's `package.json`**; one that names another package is the artifact's to answer. A
+  map above the project root (a workspace's) can name files outside the project, which
+  `prepare` carries, but not the project's own, which it refuses. It also refuses a query
+  (`#x?raw`) on an import that leaves the project, since the artifact carries only modules;
+  the Bun host answers it. Conditions are the ones
+  carried packages get (`workerd`, `worker`, `browser`, `import`, plus `style` for an
+  `@import`; `browser` and `import` in a `<script>`), so a map that tells hosts apart can
+  answer them differently. Bun is looser than Node where this resolver is not: it accepts
+  a `node:` target.
 - `.astro` compiles with the artifact's `config.scopedStyleStrategy`, which `prepare`
   sets for every Astro project (its configured value, else Astro's `attribute`), as the
   Bun host does. Without an artifact the Workers host compiles with the compiler

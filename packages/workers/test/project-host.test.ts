@@ -1294,6 +1294,33 @@ import "../styles/global.css";
       expect(pkg).toContain(`from "/_pletivo/module/npm/browser-pkg/dep.js?v=${VERSION}"`);
     });
 
+    test("resolve a #… import live to a project file, and to the artifact's module for another package", async () => {
+      const carried = structuredClone(artifact);
+      carried.artifact.browserResolutions.push({
+        importer: "project:*",
+        specifier: "#pkg",
+        target: { kind: "module", id: "npm:browser-pkg/browser.js" },
+      });
+      const host = createProjectHost({
+        store: createMapProjectStore(
+          new Map([
+            ["package.json", JSON.stringify({ imports: { "#pkg": "browser-pkg", "#lib/*": { workerd: "./src/server/*.ts", browser: "./src/lib/*.ts" } } })],
+            ["src/pages/index.astro", '<html><body>x</body></html>\n<script>\n  import { greet } from "#pkg";\n  import { openMenu } from "#lib/menu";\n  greet();\n  openMenu();\n</script>\n'],
+            ["src/lib/menu.ts", 'export { openMenu } from "#lib/open";\n'],
+            ["src/lib/open.ts", "export function openMenu(): void {}\n"],
+          ]),
+        ),
+        artifact: carried,
+        loader,
+        compiler,
+      });
+      const script = await (await host.fetch(new Request(`https://example.test${await scriptSrc(host)}`))).text();
+      expect(script).toMatch(/from "\/_pletivo\/module\/npm\/browser-pkg\/browser\.js\?v=[0-9a-f]+"/);
+      expect(script).toContain('from "/_pletivo/module/project/src/lib/menu.ts"');
+      const menu = await (await host.fetch(new Request("https://example.test/_pletivo/module/project/src/lib/menu.ts"))).text();
+      expect(menu).toContain('from "/_pletivo/module/project/src/lib/open.ts"');
+    });
+
     describe("carried package modules", () => {
       const cacheControl = async (host: ReturnType<typeof scriptHost>, url: string) =>
         (await host.fetch(new Request(`https://example.test${url}`))).headers.get("cache-control");

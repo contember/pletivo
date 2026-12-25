@@ -1,0 +1,15 @@
+{
+  "name": "subpath-imports",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#lib/*": "./src/lib/*",
+    "#runtime": {
+      "workerd": "./src/lib/runtime.server.ts",
+      "browser": "./src/lib/runtime.browser.ts",
+      "default": "./src/lib/missing.ts"
+    },
+    "#pkg": "subpath-pkg",
+    "#loaders": "astro/loaders"
+  }
+}

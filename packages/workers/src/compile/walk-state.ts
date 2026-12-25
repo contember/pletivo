@@ -14,7 +14,7 @@ import type { ProjectFiles } from "../project-store.ts";
 import type { TailwindStylesheets } from "../tailwind.ts";
 import { projectModuleKind } from "./module-kind.ts";
 import { CompileSources, NormalizedProjectFiles } from "./project-files.ts";
-import { resolveInFiles } from "./resolve-in-files.ts";
+import { packageImportInFiles, resolveInFiles } from "./resolve-in-files.ts";
 import { UnsupportedFileError, type SourceModule } from "./source-module.ts";
 import type { AstroStyles } from "./types.ts";
 
@@ -107,6 +107,11 @@ export class CompileWalk {
   /** The project file a resolved specifier names, or `null`. See `resolveInFiles`. */
   resolveProjectFile(resolved: string): string | null {
     return resolveInFiles(resolved, this.#projectFiles);
+  }
+
+  /** The project path a project file's `#…` import names, or `null`. See `packageImportInFiles`. */
+  projectPackageImport(importer: string, specifier: string, conditions: readonly string[]): string | null {
+    return packageImportInFiles(importer, specifier, conditions, this.#projectFiles);
   }
 
   /** Every project path, as a snapshot: the walk can add the `astro:assets` sources. */

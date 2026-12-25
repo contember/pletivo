@@ -2,6 +2,7 @@ import path from "path";
 import { existsSync } from "fs";
 import fs from "fs/promises";
 import type { BunPlugin } from "bun";
+import { isPackageImport } from "@pletivo/core/package-imports";
 import { cssAssetBunPlugin, rewriteConfiguredCssAssetUrls, stripCssAssetPlaceholders } from "./css-assets";
 
 type BuildCssOutput = {
@@ -851,7 +852,8 @@ function resolveCssSpecifier(sourceFile: string, specifier: string): string | nu
 
 function resolveLocalModule(specifier: string, sourceFile: string): string | null {
   const clean = stripQuery(specifier);
-  if (!clean.startsWith(".") && !clean.startsWith("/")) return null;
+  const packageImport = isPackageImport(clean);
+  if (!clean.startsWith(".") && !clean.startsWith("/") && !packageImport) return null;
   const resolved = resolveSpecifier(clean, sourceFile, [
     ".ts",
     ".tsx",
@@ -861,6 +863,8 @@ function resolveLocalModule(specifier: string, sourceFile: string): string | nul
     ".cjs",
   ]);
   if (!resolved) return null;
+  // One that names another package is no local module, as its bare specifier is not.
+  if (packageImport && resolved.includes(`${path.sep}node_modules${path.sep}`)) return null;
   if (!projectRoot) return resolved;
   const rel = path.relative(projectRoot, resolved);
   if (rel.startsWith("..") || path.isAbsolute(rel)) return null;
@@ -909,7 +913,8 @@ function fileExistsSync(file: string): boolean {
 function isCssSpecifier(sourceFile: string, specifier: string): boolean {
   // Vite's `?inline`, `?raw` and `?url` import a string, not a stylesheet of the page.
   if (/\?(?:.*&)?(?:inline|raw|url)(?:&|$)/.test(specifier)) return false;
-  const clean = specifier.split(/[?#]/, 1)[0];
+  // The `#` a package import starts with is no fragment.
+  const clean = isPackageImport(specifier) ? stripQuery(specifier) : specifier.split(/[?#]/, 1)[0];
   if (/\.module\.css$/i.test(clean)) return false;
   if (/\.(scss|sass)$/i.test(clean)) return false;
   if (/\.css$/i.test(clean)) return true;
