@@ -59,7 +59,7 @@ describe("resolvePackageImport", () => {
     expect(refusal({ "#x": { node: "./node.js" } }, "#x")).toContain("no target for conditions workerd");
   });
 
-  test("Astro 7.3 to 7.5's map follows default, not types", () => {
+  test("Astro's own map (7.2.3 to 7.5.3) follows default, not types", () => {
     const imports = {
       "#astro-internal/ambient-manifest": {
         types: "./src/core/manifest/ambient-source.ts",
