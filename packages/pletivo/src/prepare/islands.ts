@@ -587,7 +587,12 @@ function stylesheetPlugin(projectRoot: string, refuse: (source: string, reason: 
         path: args.path,
         external: true,
       }));
-      build.onResolve({ filter: /\.css($|\?)/ }, (args) => {
+      build.onResolve({ filter: /\.css($|\?)|^#/ }, (args) => {
+        // A `#…` key need not end in .css, so the file it names tells.
+        if (isPackageImport(args.path) && !/\.css($|\?)/.test(args.path)) {
+          const named = resolvedFile(args.path.replace(/\?.*$/, ""), path.dirname(args.importer));
+          if (named === null || !named.endsWith(".css")) return undefined;
+        }
         const importer = displayPath(projectRoot, args.importer);
         if (args.path.includes("?")) return refuse(importer, `imports ${JSON.stringify(args.path)}; a query on a stylesheet import is not supported on the Workers host`);
         if (isPackageImport(args.path)) {

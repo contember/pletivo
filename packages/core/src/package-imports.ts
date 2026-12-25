@@ -14,7 +14,7 @@ export const BROWSER_CONDITIONS: readonly string[] = ["browser", "import", "defa
 export type PackageImportTarget =
   /** A file of the package itself: `./` and a path from the package root, the query kept. */
   | { kind: "file"; path: string }
-  /** Another package, resolved from the package root. */
+  /** Another package, resolved from the package root, without the query: `prepare` refuses one. */
   | { kind: "package"; specifier: string };
 
 /** The `imports` map does not answer the specifier, or answers it with something Node refuses. */
@@ -63,7 +63,7 @@ interface KeyMatch {
 }
 
 function matchKey(imports: Record<string, unknown>, name: string): KeyMatch | null {
-  if (name === "#") return null;
+  if (name === "#" || name.endsWith("/")) return null;
   if (!name.includes("*") && Object.hasOwn(imports, name)) return { key: name, star: null };
   let best: KeyMatch | null = null;
   let bestPrefix = -1;

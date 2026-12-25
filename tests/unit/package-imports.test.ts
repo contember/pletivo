@@ -91,6 +91,11 @@ describe("resolvePackageImport", () => {
     expect(resolve({ "#x": "./x.txt", "#lib/*": "./lib/*" }, "#lib/a.svg?url")).toBe("./lib/a.svg?url");
   });
 
+  test("a specifier ending in a slash names nothing", () => {
+    expect(refusal({ "#lib/*": "./lib/*", "#dir/": "./dir/" }, "#lib/foo/")).toContain("does not define it");
+    expect(refusal({ "#lib/*": "./lib/*", "#dir/": "./dir/" }, "#dir/")).toContain("does not define it");
+  });
+
   test("names what is missing", () => {
     expect(refusal(undefined, "#x")).toContain('no "imports"');
     expect(refusal({}, "#x")).toContain("does not define it");

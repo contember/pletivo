@@ -88,6 +88,54 @@ test("an incremental build renders again when the imports map changes", async ()
   expect(await page("index.html")).toContain("label two");
 }, 60_000);
 
+/** The page at `url` of a dev server once it contains `text`, or as it is after ten seconds. */
+async function pageWith(url: string, text: string): Promise<string> {
+  const deadline = Date.now() + 10_000;
+  let html = "";
+  while (!html.includes(text) && Date.now() < deadline) {
+    await Bun.sleep(100);
+    html = await (await fetch(url)).text();
+  }
+  return html;
+}
+
+test("dev keeps one instance of a workspace package a #… import and a plain one name, after an edit", async () => {
+  const workspace = await fs.mkdtemp(path.join(os.tmpdir(), "pletivo-subpath-workspace-"));
+  const site = path.join(workspace, "site");
+  const files = {
+    "ui/package.json": JSON.stringify({ name: "@demo/ui", type: "module", exports: "./index.ts" }),
+    "ui/index.ts": "export const token = {};\n",
+    "site/package.json": JSON.stringify({ type: "module", imports: { "#ui": "@demo/ui", "#note": "./src/note.ts" } }),
+    "site/astro.config.mjs": "export default {};\n",
+    "site/src/note.ts": 'export const note = "first note";\n',
+    "site/src/pages/index.astro": `---
+import { token as mapped } from "#ui";
+import { token as plain } from "@demo/ui";
+import { note } from "#note";
+---
+<html><head><title>x</title></head><body><p>{note}, {String(mapped === plain)}</p></body></html>
+`,
+  };
+  try {
+    for (const [file, source] of Object.entries(files)) {
+      await fs.mkdir(path.dirname(path.join(workspace, file)), { recursive: true });
+      await fs.writeFile(path.join(workspace, file), source);
+    }
+    await fs.mkdir(path.join(site, "node_modules/@demo"), { recursive: true });
+    await fs.symlink(path.join(workspace, "ui"), path.join(site, "node_modules/@demo/ui"));
+    const server = await startDevServer({ cwd: site, args: ["--no-restart"] });
+    try {
+      expect(await pageWith(`${server.url}/`, "first note")).toContain("first note, true");
+      await fs.writeFile(path.join(site, "src/note.ts"), 'export const note = "second note";\n');
+      expect(await pageWith(`${server.url}/`, "second note")).toContain("second note, true");
+    } finally {
+      await server.stop();
+    }
+  } finally {
+    await fs.rm(workspace, { recursive: true, force: true });
+  }
+}, 60_000);
+
 test("dev follows #… imports, and an edit of the file one names", async () => {
   await fs.writeFile(path.join(root, "package.json"), manifest("one"));
   const server = await startDevServer({ cwd: root, args: ["--no-restart"] });
@@ -98,13 +146,7 @@ test("dev follows #… imports, and an edit of the file one names", async () => 
     expect(css).not.toContain("@import");
 
     await fs.writeFile(path.join(root, "src/lib/one.ts"), 'export const label = "label edited";\n');
-    const deadline = Date.now() + 10_000;
-    let html = "";
-    while (!html.includes("label edited") && Date.now() < deadline) {
-      await Bun.sleep(100);
-      html = await (await fetch(`${server.url}/`)).text();
-    }
-    expect(html).toContain("label edited, widget");
+    expect(await pageWith(`${server.url}/`, "label edited")).toContain("label edited, widget");
   } finally {
     await server.stop();
   }

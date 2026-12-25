@@ -808,6 +808,21 @@ describe("pletivo prepare, subpath imports", () => {
     await expectPrepareError(missing, 'could not resolve "#gone": no file matches');
   });
 
+  test("refuses a query on a #… import that leaves the project, whose module would be the wrong value", async () => {
+    const page = (specifier: string) => `---\nimport text from ${JSON.stringify(specifier)};\n---\n<p>{text}</p>\n`;
+    const toPackage = await plainProject({
+      "package.json": JSON.stringify({ imports: { "#ui": "some-package/file" } }),
+      "src/pages/index.astro": page("#ui?raw"),
+    });
+    await expectPrepareError(toPackage, 'src/pages/index.astro (resolve): could not resolve "#ui?raw": it is mapped to "some-package/file"');
+    const toWorkspace = await plainProject({
+      "package.json": JSON.stringify({ imports: { "#shared/*": "./shared/*.ts" } }),
+      "shared/label.ts": 'export default "label";\n',
+      "site/src/pages/index.astro": page("#shared/label?raw"),
+    });
+    await expectPrepareError(path.join(toWorkspace, "site"), 'could not resolve "#shared/label?raw": it is mapped to a file outside the project');
+  });
+
   test("carries a file outside the project a workspace root's map names, and refuses one inside it", async () => {
     const files = {
       "package.json": JSON.stringify({ imports: { "#shared/*": "./shared/*.ts", "#site/*": "./site/src/*" } }),

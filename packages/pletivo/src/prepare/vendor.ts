@@ -294,10 +294,10 @@ export async function prepareModuleGraph(
     }
 
     let resolved: string;
+    const queryFile = kind === "relative" && request.importer.startsWith("project:") && !request.stylesheet
+      ? projectQueryFile(followed.specifier)
+      : null;
     try {
-      const queryFile = kind === "relative" && request.importer.startsWith("project:") && !request.stylesheet
-        ? projectQueryFile(followed.specifier)
-        : null;
       if (queryFile !== null) {
         const candidate = path.resolve(followed.resolveFrom, queryFile);
         const target = await resolveProjectQueryCandidate(candidate);
@@ -338,6 +338,13 @@ export async function prepareModuleGraph(
       const markdown = request.specifier.includes("?") ? undefined : markdownSources.get(await canonicalFile(resolved));
       if (markdown !== undefined) enqueueMarkdownLayout(markdown.project, markdown.layout);
       continue;
+    }
+    if (queryFile !== null) {
+      throw prepareFailure(
+        request.importerFile,
+        "resolve",
+        `could not resolve ${JSON.stringify(request.specifier)}: it is mapped to a file outside the project, and ${QUERY_LEAVES_PROJECT}`,
+      );
     }
     const id = await addPhysicalModule(resolved);
     resolutions.push({
@@ -772,6 +779,9 @@ async function npmModuleId(root: string, canonical: string, hook: string): Promi
   return `npm:${packageIdentity.digest}/${packageRelative}`;
 }
 
+/** The artifact carries a module, which under a `?raw` or `?url` import would be the wrong value. */
+const QUERY_LEAVES_PROJECT = "the Workers host supports a query only on an import of the project's own file";
+
 interface SpecifierOrigin {
   specifier: string;
   resolveFrom: string;
@@ -792,6 +802,9 @@ async function followPackageImport(
   try {
     if (scope === null) throw new Error(`no package.json was found from ${JSON.stringify(resolveFrom)}`);
     const target = resolvePackageImport(scope.manifest, specifier, conditions);
+    if (target.kind === "package" && specifier.includes("?")) {
+      throw new Error(`it is mapped to ${JSON.stringify(target.specifier)}, and ${QUERY_LEAVES_PROJECT}`);
+    }
     return { specifier: target.kind === "file" ? target.path : target.specifier, resolveFrom: scope.root };
   } catch (error) {
     throw prepareFailure(
