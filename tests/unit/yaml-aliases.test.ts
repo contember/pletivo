@@ -52,4 +52,17 @@ describe("YAML aliases", () => {
     const yaml = Array.from({ length: 50_000 }, (_, index) => `k${index}: "value ${index}"\n`).join("");
     expect(Object.keys(parseYamlObject(yaml))).toHaveLength(50_000);
   });
+
+  // js-yaml writes a date used as a key as `String(date)`, six times its length in the file.
+  test("nor is one whose keys are dates, a stray asterisk in it or not", () => {
+    const day = (index: number) => new Date(Date.UTC(2015, 0, 1 + index)).toISOString().slice(0, 10);
+    const rates = Array.from({ length: 5_000 }, (_, index) => `${day(index)}: 24.5\n`).join("");
+    expect(Object.keys(parseYamlObject(rates))).toHaveLength(5_000);
+    expect(Object.keys(parseYamlObject(`note: "*** daily"\n${rates}`))).toHaveLength(5_001);
+  });
+
+  test("dates, numbers and binary values count as long as they are written", () => {
+    const levels = (value: string) => nestedAliases(4).replace('"xxxxxxxxxx"', value);
+    for (const value of ["2020-01-01", "1e20", `!!binary ${"AAAA".repeat(50)}`]) expect(() => parseYamlObject(levels(value))).toThrow(REFUSED);
+  });
 });

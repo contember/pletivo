@@ -204,7 +204,7 @@ describe("content collections", () => {
     const at = (pathname: string) =>
       renderPage({ files, pathname, loader, compiler, content: contentAccess(), executionNamespace: EXECUTION_NAMESPACE });
 
-    await expect(at("/")).rejects.toThrow(/nested\.md: invalid frontmatter: YAML aliases expand/);
+    await expect(at("/")).rejects.toThrow(/src\/content\/notes\/nested\.md: invalid frontmatter: YAML aliases expand/);
     await expect(at("/nested")).rejects.toThrow(/src\/pages\/nested\.md: invalid frontmatter: YAML aliases expand/);
     expect((await at("/plain")).html).toContain("A plain page.");
   });

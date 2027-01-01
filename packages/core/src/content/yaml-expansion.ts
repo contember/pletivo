@@ -1,33 +1,63 @@
-/** What a document's aliases may add, in characters, once every alias is written out. */
+/** What a document's aliases may add, in characters, once every use is written out. */
 const MAX_ALIAS_GROWTH = 100_000;
 
+/** js-yaml writes a date or number used as a key as a string longer than its source, up to about 80 characters. */
+const LONGEST_CONVERTED_KEY = 100;
+
 /**
- * Throws when `parsed` written out is much larger than `source`, the YAML it was parsed from.
+ * Throws when the aliases of `source`, parsed as `parsed`, multiply its size.
  *
  * An alias shares its node, so the parsed value is small, but a compiled page's module, a schema's copy
- * or printed JSON writes each use out, and nested aliases multiply. Without aliases a value is never
- * larger than its source, so the size of a file alone is never refused.
+ * or printed JSON writes each use out, and nested aliases multiply. Only what aliases repeat counts:
+ * a document without them is never refused, however large.
  */
 export function assertBoundedAliases(parsed: unknown, source: string): void {
-  const limit = source.length + MAX_ALIAS_GROWTH;
-  if (writtenSize(parsed, new Map()) <= limit) return;
+  if (!source.includes("*")) return;
+  const walk: Walk = { sizes: new Map(), once: 0, text: 0 };
+  const written = writtenSize(parsed, walk);
+  // A shared string is not an object to recognize; without aliases the strings together fit in the source.
+  const repeatedText = Math.max(0, walk.text - source.length);
+  if (written - walk.once + repeatedText <= MAX_ALIAS_GROWTH) return;
   throw new Error(`YAML aliases expand the document by more than ${MAX_ALIAS_GROWTH} characters; write fewer or smaller aliased values`);
 }
 
-/** Characters of the strings and keys in `value` plus one per node. Each shared node is measured once; a cycle has no end. */
-function writtenSize(value: unknown, sizes: Map<object, number>): number {
-  if (typeof value === "string") return value.length + 1;
-  if (value instanceof Uint8Array) return value.byteLength + 1;
-  if (typeof value !== "object" || value === null) return 1;
-  const known = sizes.get(value);
-  if (known !== undefined) return known;
-  sizes.set(value, Infinity);
-  let size = 1;
-  if (Array.isArray(value)) {
-    for (const item of value) size += writtenSize(item, sizes);
-  } else {
-    for (const [key, item] of Object.entries(value)) size += key.length + writtenSize(item, sizes);
+interface Walk {
+  /** The written size of each object met; Infinity while inside it, so one that contains itself has no end. */
+  sizes: Map<object, number>;
+  /** The written size with each object counted at its first use only. */
+  once: number;
+  /** Characters of the strings, each object's at its first use only. */
+  text: number;
+}
+
+/** About the length of `value` as compact JSON. */
+function writtenSize(value: unknown, walk: Walk): number {
+  if (typeof value !== "object" || value === null) {
+    const size = String(value).length + 3;
+    if (typeof value === "string") walk.text += value.length;
+    walk.once += size;
+    return size;
   }
-  sizes.set(value, size);
-  return size;
+  const known = walk.sizes.get(value);
+  if (known !== undefined) return known;
+  walk.sizes.set(value, Infinity);
+  let own = 3;
+  let inner = 0;
+  if (value instanceof Date) {
+    own = 27;
+  } else if (value instanceof Uint8Array) {
+    // JSON writes `"12":255,` for each byte.
+    own += value.byteLength * 12;
+  } else if (Array.isArray(value)) {
+    for (const item of value) inner += writtenSize(item, walk);
+  } else {
+    for (const [key, item] of Object.entries(value)) {
+      own += key.length + 3;
+      if (key.length > LONGEST_CONVERTED_KEY) walk.text += key.length;
+      inner += writtenSize(item, walk);
+    }
+  }
+  walk.once += own;
+  walk.sizes.set(value, own + inner);
+  return own + inner;
 }

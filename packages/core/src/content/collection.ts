@@ -575,7 +575,7 @@ export function glob(options: GlobOptions): Loader {
       const entries: RawEntry[] = [];
 
       for (const { entry: file, path: fullPath } of scan.files) {
-        const parsed = await readContentFile(host, file, fullPath);
+        const parsed = await readContentFile(host, joinRelative(base, file), fullPath);
         if (!parsed) continue;
 
         const id = options.generateId
@@ -684,7 +684,7 @@ function legacyCollectionLoader(name: string, type: CollectionConfig["type"], sr
 
       const entries = new Map<string, RawEntry>();
       for (const { entry: file, path: fullPath } of files) {
-        const parsed = await readContentFile(host, file, fullPath);
+        const parsed = await readContentFile(host, joinRelative(base, file), fullPath);
         if (!parsed) continue;
         const withoutExt = file.slice(0, file.length - extensionOf(file).length);
 
