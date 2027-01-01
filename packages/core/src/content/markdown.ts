@@ -10,8 +10,8 @@
  * `.md` is rendered. `.mdx` is handled separately by mdx-plugin.ts.
  */
 
-import yaml from "js-yaml";
 import { splitFrontmatter } from "./frontmatter";
+import { loadYaml } from "./yaml-load";
 import { rehypeMdxHeadingIds, type MarkdownHeading, type MdxHeadingIdsOptions } from "./mdx-heading-ids";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
@@ -111,10 +111,10 @@ export function resolveMarkdownOptions(
  * Parse a YAML string and narrow it to a plain object — anything else
  * (string, array, null) becomes `{}`. Uses js-yaml's default schema so
  * ISO timestamps parse to Date objects, matching Astro's frontmatter
- * behavior.
+ * behavior. Throws on invalid YAML and on aliases that multiply its size.
  */
 export function parseYamlObject(input: string): Record<string, unknown> {
-  const parsed = yaml.load(input);
+  const parsed = loadYaml(input);
   return (parsed && typeof parsed === "object" && !Array.isArray(parsed))
     ? parsed as Record<string, unknown>
     : {};

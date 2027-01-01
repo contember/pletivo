@@ -194,6 +194,21 @@ class CountingBinding implements ContentBinding {
 }
 
 describe("content collections", () => {
+  test("name a file whose aliases multiply, and render the pages that do not use it", async () => {
+    let yaml = 'title: Nested\nl0: &l0 "xxxxxxxxxx"\n';
+    for (let level = 1; level <= 7; level++) yaml += `l${level}: &l${level} [${Array(10).fill(`*l${level - 1}`).join(", ")}]\n`;
+    const nested = `---\n${yaml}---\n\nbody\n`;
+    const files = project({ "a.md": note("Alpha"), "nested.md": nested });
+    files.set("src/pages/nested.md", nested);
+    files.set("src/pages/plain.md", note("Plain", "A plain page."));
+    const at = (pathname: string) =>
+      renderPage({ files, pathname, loader, compiler, content: contentAccess(), executionNamespace: EXECUTION_NAMESPACE });
+
+    await expect(at("/")).rejects.toThrow(/src\/content\/notes\/nested\.md: invalid frontmatter: YAML aliases expand/);
+    await expect(at("/nested")).rejects.toThrow(/src\/pages\/nested\.md: invalid frontmatter: YAML aliases expand/);
+    expect((await at("/plain")).html).toContain("A plain page.");
+  });
+
   test("render a collection into a page", async () => {
     const page = await render(project({ "a.md": note("Alpha"), "b.md": note("Beta") }));
     expect(page.html).toContain("<li>Alpha</li><li>Beta</li>");

@@ -575,7 +575,7 @@ export function glob(options: GlobOptions): Loader {
       const entries: RawEntry[] = [];
 
       for (const { entry: file, path: fullPath } of scan.files) {
-        const parsed = await readContentFile(host, file, fullPath);
+        const parsed = await readContentFile(host, joinRelative(base, file), fullPath);
         if (!parsed) continue;
 
         const id = options.generateId
@@ -601,7 +601,8 @@ function filePath(url: URL): string {
 /**
  * One content file's data and body, parsed by extension. `extras` hold internal
  * hints (_filePath, _mdxFilePath) that `buildEntries` strips before validation.
- * Null when the file does not parse; the reason is logged.
+ * Null when a data file does not parse; the reason is logged. Throws, naming the file,
+ * on invalid frontmatter.
  */
 async function readContentFile(
   host: ContentHost,
@@ -631,7 +632,12 @@ async function readContentFile(
   // to HTML until `entry.render()` is called. Listing pages read only
   // frontmatter, so rendering every entry's body up front is wasted
   // work (dominant cost of loading a large collection).
-  const parsed = frontmatterOf(host, content);
+  let parsed: ParsedFrontmatter;
+  try {
+    parsed = frontmatterOf(host, content);
+  } catch (e) {
+    throw new Error(`${file}: invalid frontmatter: ${errorMessage(e)}`, { cause: e });
+  }
   const extras = ext === ".mdx" ? { _filePath: fullPath, _mdxFilePath: fullPath } : { _filePath: fullPath };
   return { data: parsed.frontmatter, body: parsed.body, extras };
 }
@@ -678,7 +684,7 @@ function legacyCollectionLoader(name: string, type: CollectionConfig["type"], sr
 
       const entries = new Map<string, RawEntry>();
       for (const { entry: file, path: fullPath } of files) {
-        const parsed = await readContentFile(host, file, fullPath);
+        const parsed = await readContentFile(host, joinRelative(base, file), fullPath);
         if (!parsed) continue;
         const withoutExt = file.slice(0, file.length - extensionOf(file).length);
 
