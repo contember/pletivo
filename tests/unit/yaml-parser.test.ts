@@ -8,6 +8,7 @@ import {
   glob,
   runWithBunContentRuntime,
 } from "../../packages/pletivo/src/content/collection";
+import { parseYamlObject } from "@pletivo/core/content/markdown";
 import { z } from "zod";
 
 const fixtureRoot = path.join(import.meta.dir, "../fixture-yaml");
@@ -107,5 +108,14 @@ config: {debug: true, level: 5}
     const config = data.config as Record<string, unknown>;
     expect(config.debug).toBe(true);
     expect(config.level).toBe(5);
+  });
+
+  // GHSA-2xrw-5p2q-h55j: an alias repeated inside a sequence key multiplied the input into the key.
+  test("a sequence key does not grow with the aliases repeated in it", () => {
+    const keyLengths = (repeats: number): number[] => {
+      const aliases = Array(repeats).fill("*long").join(", ");
+      return Object.keys(parseYamlObject(`long: &long "${"a".repeat(1_000)}"\n? [${aliases}]\n: value\n`)).map((key) => key.length);
+    };
+    expect(keyLengths(1_000)).toEqual(keyLengths(10));
   });
 });
